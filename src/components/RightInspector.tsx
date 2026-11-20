@@ -1,0 +1,884 @@
+import React, { useState } from 'react';
+import {
+  ArrowDown,
+  ArrowDownToLine,
+  ArrowUp,
+  ArrowUpToLine,
+  Bold,
+  ClipboardList,
+  Eraser,
+  Eye,
+  EyeOff,
+  FileInput,
+  Image as ImageIcon,
+  Italic,
+  Layers,
+  Lock,
+  Pipette,
+  Trash2,
+  Type,
+  Unlock,
+} from 'lucide-react';
+import type {
+  DetectedFontStyle,
+  FontFamilyId,
+  FormFieldElement,
+  FormFieldType,
+  PageElement,
+  TextElement,
+} from '../types/editor';
+import { formatFontFamilyName, getCssFontFamily } from '../utils/pdfEngine';
+
+interface RightInspectorProps {
+  elements: PageElement[]; // All elements across pages (in Z-order bottom->top)
+  currentPageIndex: number;
+  pageWidthPt: number;
+  pageHeightPt: number;
+  selectedId: string | null;
+  formValues: Record<string, string>;
+  detectedStyles: DetectedFontStyle[];
+  isEyedropperActive: boolean;
+  onSelectElement: (id: string | null) => void;
+  onUpdateElement: (id: string, patch: Partial<PageElement>, commitHistory?: boolean) => void;
+  onDeleteElement: (id: string) => void;
+  onReorderLayer: (
+    id: string,
+    direction: 'up' | 'down' | 'front' | 'back'
+  ) => void;
+  onMoveLayerToTarget: (dragId: string, targetId: string) => void;
+  onReplaceImageClick: (id: string) => void;
+  onUpdateFormValue: (fieldKey: string, value: string) => void;
+  onOpenQuestionnaire: () => void;
+  onActivateEyedropper: () => void;
+  onApplyDetectedStyle: (style: DetectedFontStyle) => void;
+}
+
+export const RightInspector: React.FC<RightInspectorProps> = ({
+  elements,
+  currentPageIndex,
+  pageWidthPt,
+  pageHeightPt,
+  selectedId,
+  formValues,
+  detectedStyles,
+  isEyedropperActive,
+  onSelectElement,
+  onUpdateElement,
+  onDeleteElement,
+  onReorderLayer,
+  onMoveLayerToTarget,
+  onReplaceImageClick,
+  onUpdateFormValue,
+  onOpenQuestionnaire,
+  onActivateEyedropper,
+  onApplyDetectedStyle,
+}) => {
+  const [dragLayerId, setDragLayerId] = useState<string | null>(null);
+
+  const pageElements = elements.filter((el) => el.pageIndex === currentPageIndex);
+  // Show Front-to-Back in UI (top row = highest Z-index)
+  const displayLayers = [...pageElements].reverse();
+  const selectedElement = pageElements.find((el) => el.id === selectedId) || null;
+  const totalFormFields = elements.filter((el) => el.type === 'formField').length;
+
+  const getLayerIcon = (el: PageElement) => {
+    switch (el.type) {
+      case 'whiteout':
+        return <Eraser className="w-3.5 h-3.5 text-slate-600" />;
+      case 'text':
+        return <Type className="w-3.5 h-3.5 text-blue-600" />;
+      case 'image':
+        return <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />;
+      case 'formField':
+        return <FileInput className="w-3.5 h-3.5 text-amber-600" />;
+    }
+  };
+
+  const getLayerSubtitle = (el: PageElement) => {
+    if (el.type === 'text') return el.text.trim().slice(0, 26) || 'Empty text';
+    if (el.type === 'formField') return el.questionLabel || el.fieldKey;
+    if (el.type === 'whiteout') return `Whiteout · ${Math.round(el.width)}×${Math.round(el.height)}`;
+    return `Image · ${Math.round(el.width)}×${Math.round(el.height)}`;
+  };
+
+  const renderStyleMatcher = (
+    el: TextElement | FormFieldElement,
+    previewText: string
+  ) => (
+    <div className="pt-2.5 mt-1 border-t border-slate-200 space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold text-slate-800">
+          Output Style (Match Sample)
+        </span>
+        <button
+          type="button"
+          onClick={onActivateEyedropper}
+          className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border transition-colors cursor-pointer ${
+            isEyedropperActive
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100'
+          }`}
+          title="Click any text on the PDF page to match its font, size, and color"
+        >
+          <Pipette className="w-3 h-3" />
+          <span>{isEyedropperActive ? 'Click Page Text...' : 'Pick Sample'}</span>
+        </button>
+      </div>
+
+      {detectedStyles.length > 0 && (
+        <div>
+          <label className="block text-[10px] font-medium text-slate-500 mb-1">
+            Match Document Sample
+          </label>
+          <select
+            aria-label="Match Document Sample"
+            value={
+              detectedStyles.find(
+                (s) =>
+                  s.fontFamily === el.fontFamily &&
+                  s.fontSize === el.fontSize &&
+                  s.bold === el.bold &&
+                  s.italic === el.italic &&
+                  s.color.toLowerCase() === el.color.toLowerCase()
+              )?.id || ''
+            }
+            onChange={(e) => {
+              const found = detectedStyles.find((s) => s.id === e.target.value);
+              if (found) onApplyDetectedStyle(found);
+            }}
+            className="w-full px-2 py-1.5 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+          >
+            <option value="" disabled>
+              Choose a sample from PDF...
+            </option>
+            {detectedStyles.map((s) => (
+              <option key={s.id} value={s.id}>
+                {formatFontFamilyName(s.fontFamily)}
+                {s.bold ? ' Bold' : ''}
+                {s.italic ? ' Italic' : ''} · {s.fontSize}pt — &quot;
+                {s.sampleText.slice(0, 18)}&quot;
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      <div className="grid grid-cols-[1fr_64px] gap-1.5">
+        <select
+          aria-label="Output Font Family"
+          value={el.fontFamily}
+          onChange={(e) =>
+            onUpdateElement(el.id, {
+              fontFamily: e.target.value as FontFamilyId,
+            })
+          }
+          className="px-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+        >
+          <option value="helvetica">Helvetica</option>
+          <option value="times">Times New Roman</option>
+          <option value="courier">Courier</option>
+        </select>
+
+        <div className="flex items-center border border-slate-200 rounded-md px-1.5 py-1 bg-white">
+          <input
+            type="number"
+            min={6}
+            max={96}
+            step={0.5}
+            aria-label="Output Font Size"
+            value={el.fontSize}
+            onChange={(e) => {
+              const v = parseFloat(e.target.value);
+              if (!Number.isNaN(v) && v >= 6 && v <= 96) {
+                onUpdateElement(el.id, { fontSize: v });
+              }
+            }}
+            className="w-full text-[11px] font-mono-tabular text-right text-slate-900 focus:outline-none"
+          />
+          <span className="text-[10px] text-slate-400 ml-0.5">pt</span>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onUpdateElement(el.id, { bold: !el.bold })}
+            className={`p-1.5 rounded border text-xs cursor-pointer ${
+              el.bold
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+            title="Bold"
+            aria-label="Output Bold"
+          >
+            <Bold className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateElement(el.id, { italic: !el.italic })}
+            className={`p-1.5 rounded border text-xs cursor-pointer ${
+              el.italic
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+            title="Italic"
+            aria-label="Output Italic"
+          >
+            <Italic className="w-3 h-3" />
+          </button>
+        </div>
+
+        <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+          <span className="font-mono-tabular uppercase">{el.color}</span>
+          <input
+            type="color"
+            aria-label="Output Color"
+            value={el.color}
+            onChange={(e) => onUpdateElement(el.id, { color: e.target.value })}
+            className="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer"
+          />
+        </label>
+      </div>
+
+      <div className="p-2 rounded-md border border-slate-200 bg-slate-50">
+        <div className="text-[10px] text-slate-400 mb-1">Output Preview</div>
+        <div
+          className="truncate"
+          style={{
+            fontFamily: getCssFontFamily(el.fontFamily),
+            fontSize: `${Math.min(20, el.fontSize)}px`,
+            fontWeight: el.bold ? 700 : 400,
+            fontStyle: el.italic ? 'italic' : 'normal',
+            color: el.color,
+          }}
+        >
+          {previewText}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <aside className="w-[292px] bg-white border-l border-slate-200 flex flex-col shrink-0 select-none">
+      {/* Top Half: Layer Editor */}
+      <div className="flex flex-col border-b border-slate-200 h-[48%] min-h-[220px]">
+        <div className="px-3.5 py-2.5 border-b border-slate-100 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-slate-600" />
+            <h2 className="text-xs font-semibold text-slate-900">
+              Layers (Top to Bottom)
+            </h2>
+          </div>
+          <span className="text-[11px] font-mono-tabular text-slate-500">
+            {pageElements.length}
+          </span>
+        </div>
+
+        {/* Selected Layer Z-Order Quick Bar */}
+        {selectedElement && (
+          <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-1">
+            <span className="text-[11px] text-slate-500">Stack Order</span>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => onReorderLayer(selectedElement.id, 'front')}
+                className="p-1 text-slate-600 hover:text-slate-900 hover:bg-white rounded"
+                title="Bring to Front"
+                aria-label="Bring to Front"
+              >
+                <ArrowUpToLine className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onReorderLayer(selectedElement.id, 'up')}
+                className="p-1 text-slate-600 hover:text-slate-900 hover:bg-white rounded"
+                title="Move Up (Forward)"
+                aria-label="Move Up"
+              >
+                <ArrowUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onReorderLayer(selectedElement.id, 'down')}
+                className="p-1 text-slate-600 hover:text-slate-900 hover:bg-white rounded"
+                title="Move Down (Backward)"
+                aria-label="Move Down"
+              >
+                <ArrowDown className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onReorderLayer(selectedElement.id, 'back')}
+                className="p-1 text-slate-600 hover:text-slate-900 hover:bg-white rounded"
+                title="Send to Back"
+                aria-label="Send to Back"
+              >
+                <ArrowDownToLine className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {displayLayers.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center px-4 py-6">
+              <p className="text-xs font-medium text-slate-600">No layers on this page</p>
+              <p className="mt-1 text-[11px] text-slate-400">
+                Add a Whiteout, Text, Image, or Form Field from the toolbar to arrange layers.
+              </p>
+            </div>
+          ) : (
+            displayLayers.map((el, displayIdx) => {
+              const isSelected = el.id === selectedId;
+              return (
+                <div
+                  key={el.id}
+                  draggable
+                  onDragStart={() => setDragLayerId(el.id)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragLayerId && dragLayerId !== el.id) {
+                      onMoveLayerToTarget(dragLayerId, el.id);
+                    }
+                    setDragLayerId(null);
+                  }}
+                  onClick={() => onSelectElement(el.id)}
+                  className={`group flex items-center gap-2 px-2 py-1.5 rounded-md border text-xs cursor-pointer transition-colors ${
+                    isSelected
+                      ? 'border-blue-600 bg-blue-50/70 text-slate-900'
+                      : 'border-transparent hover:bg-slate-100 text-slate-700'
+                  } ${!el.visible ? 'opacity-50' : ''}`}
+                >
+                  <span className="shrink-0">{getLayerIcon(el)}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium truncate text-[12px]">
+                      {el.name}
+                    </div>
+                    <div className="text-[10px] text-slate-500 truncate">
+                      {getLayerSubtitle(el)}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={displayIdx === 0}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReorderLayer(el.id, 'up');
+                      }}
+                      className="p-1 text-slate-400 hover:text-slate-900 disabled:opacity-25 rounded"
+                      title="Move layer above"
+                      aria-label="Move layer up"
+                    >
+                      <ArrowUp className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={displayIdx === displayLayers.length - 1}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onReorderLayer(el.id, 'down');
+                      }}
+                      className="p-1 text-slate-400 hover:text-slate-900 disabled:opacity-25 rounded"
+                      title="Move layer below"
+                      aria-label="Move layer down"
+                    >
+                      <ArrowDown className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdateElement(el.id, { visible: !el.visible });
+                      }}
+                      className="p-1 text-slate-400 hover:text-slate-900 rounded"
+                      title={el.visible ? 'Hide layer' : 'Show layer'}
+                      aria-label={el.visible ? 'Hide layer' : 'Show layer'}
+                    >
+                      {el.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onUpdateElement(el.id, { locked: !el.locked });
+                      }}
+                      className="p-1 text-slate-400 hover:text-slate-900 rounded"
+                      title={el.locked ? 'Unlock layer' : 'Lock layer'}
+                      aria-label={el.locked ? 'Unlock layer' : 'Lock layer'}
+                    >
+                      {el.locked ? <Lock className="w-3 h-3 text-amber-600" /> : <Unlock className="w-3 h-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteElement(el.id);
+                      }}
+                      className="p-1 text-slate-400 hover:text-red-600 rounded"
+                      title="Delete layer"
+                      aria-label="Delete layer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Bottom Half: Selected Element Properties */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-4">
+        {!selectedElement ? (
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-900">Page Properties</h3>
+              <div className="mt-2 grid grid-cols-2 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Width</span>
+                  <span className="font-mono-tabular font-medium text-slate-900">
+                    {Math.round(pageWidthPt)} pt
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block text-[11px]">Height</span>
+                  <span className="font-mono-tabular font-medium text-slate-900">
+                    {Math.round(pageHeightPt)} pt
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {totalFormFields > 0 && (
+              <div className="bg-blue-50/70 border border-blue-200 rounded-lg p-3 space-y-2">
+                <div className="text-xs font-semibold text-slate-900">
+                  Template Form Ready
+                </div>
+                <p className="text-[11px] text-slate-600 leading-relaxed">
+                  This document has {totalFormFields} questionnaire fields. Launch the questionnaire to fill them all automatically.
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenQuestionnaire}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer"
+                >
+                  <ClipboardList className="w-3.5 h-3.5" />
+                  <span>Open Questionnaire</span>
+                </button>
+              </div>
+            )}
+
+            <div className="text-[11px] text-slate-500 space-y-1.5 pt-1 border-t border-slate-100">
+              <p className="font-medium text-slate-700">Shortcuts</p>
+              <div className="flex justify-between">
+                <span>Undo / Redo</span>
+                <span className="font-mono-tabular">Ctrl+Z / Ctrl+Y</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Nudge Selection</span>
+                <span className="font-mono-tabular">Arrow Keys</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Delete Layer</span>
+                <span className="font-mono-tabular">Del / Backspace</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-900">
+                Properties
+              </h3>
+              <button
+                type="button"
+                onClick={() => onDeleteElement(selectedElement.id)}
+                className="text-[11px] font-medium text-red-600 hover:text-red-700 cursor-pointer"
+              >
+                Delete
+              </button>
+            </div>
+
+            {/* Layer Name */}
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Layer Name
+              </label>
+              <input
+                type="text"
+                value={selectedElement.name}
+                onChange={(e) =>
+                  onUpdateElement(selectedElement.id, { name: e.target.value }, false)
+                }
+                onBlur={() =>
+                  onUpdateElement(selectedElement.id, { name: selectedElement.name }, true)
+                }
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+
+            {/* Position & Size in PDF Points */}
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                Geometry (pt)
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['X', 'x'],
+                    ['Y', 'y'],
+                    ['W', 'width'],
+                    ['H', 'height'],
+                  ] as const
+                ).map(([label, prop]) => (
+                  <div
+                    key={prop}
+                    className="flex items-center border border-slate-200 rounded-md px-2 py-1 bg-slate-50"
+                  >
+                    <span className="text-[10px] font-semibold text-slate-400 w-4">
+                      {label}
+                    </span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={
+                        prop === 'width' || prop === 'height'
+                          ? selectedElement.type === 'whiteout'
+                            ? 2
+                            : 8
+                          : 0
+                      }
+                      value={Number(selectedElement[prop].toFixed(1))}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isNaN(v)) return;
+                        const minSize = selectedElement.type === 'whiteout' ? 2 : 8;
+                        const clamped =
+                          prop === 'width' || prop === 'height'
+                            ? Math.max(minSize, v)
+                            : Math.max(0, v);
+                        onUpdateElement(selectedElement.id, { [prop]: clamped }, true);
+                      }}
+                      className="w-full bg-transparent text-xs font-mono-tabular text-right text-slate-900 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Whiteout Specific */}
+            {selectedElement.type === 'whiteout' && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Cover Fill Color
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {['#ffffff', '#f8fafc', '#f1f5f9', '#0f172a'].map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        onClick={() =>
+                          onUpdateElement(selectedElement.id, { fillColor: hex })
+                        }
+                        className={`w-6 h-6 rounded border ${
+                          selectedElement.fillColor.toLowerCase() === hex
+                            ? 'border-blue-600 ring-2 ring-blue-600/30'
+                            : 'border-slate-300'
+                        }`}
+                        style={{ backgroundColor: hex }}
+                        aria-label={`Fill ${hex}`}
+                      />
+                    ))}
+                    <input
+                      type="color"
+                      value={selectedElement.fillColor}
+                      onChange={(e) =>
+                        onUpdateElement(selectedElement.id, { fillColor: e.target.value })
+                      }
+                      className="w-7 h-6 p-0 border border-slate-300 rounded cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-[11px] text-slate-600 mb-1">
+                    <span>Opacity</span>
+                    <span className="font-mono-tabular">
+                      {Math.round((selectedElement.opacity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedElement.opacity ?? 1}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        opacity: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-blue-600"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Text Specific */}
+            {selectedElement.type === 'text' && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Text Content
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={selectedElement.text}
+                    onChange={(e) =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { text: e.target.value },
+                        false
+                      )
+                    }
+                    onBlur={() =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { text: selectedElement.text },
+                        true
+                      )
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600 resize-y"
+                  />
+                </div>
+
+                <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+                  <span>Opaque White Backing</span>
+                  <input
+                    type="checkbox"
+                    checked={!!selectedElement.backgroundColor}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        backgroundColor: e.target.checked ? '#ffffff' : undefined,
+                      })
+                    }
+                    className="rounded accent-blue-600"
+                  />
+                </label>
+
+                {renderStyleMatcher(
+                  selectedElement,
+                  selectedElement.text || 'Sample Output Text'
+                )}
+              </div>
+            )}
+
+            {/* Image Specific */}
+            {selectedElement.type === 'image' && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                <div>
+                  <div className="flex justify-between text-[11px] text-slate-600 mb-1">
+                    <span>Opacity</span>
+                    <span className="font-mono-tabular">
+                      {Math.round((selectedElement.opacity ?? 1) * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={1}
+                    step={0.05}
+                    value={selectedElement.opacity ?? 1}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        opacity: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full accent-blue-600"
+                  />
+                </div>
+
+                <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+                  <span>Lock Aspect Ratio</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedElement.lockAspectRatio}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        lockAspectRatio: e.target.checked,
+                      })
+                    }
+                    className="rounded accent-blue-600"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => onReplaceImageClick(selectedElement.id)}
+                  className="w-full py-1.5 px-3 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition-colors cursor-pointer"
+                >
+                  Replace Image...
+                </button>
+              </div>
+            )}
+
+            {/* Form Field Specific (Template Creator & Questionnaire Config) */}
+            {selectedElement.type === 'formField' && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Questionnaire Prompt
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedElement.questionLabel}
+                    onChange={(e) =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { questionLabel: e.target.value },
+                        false
+                      )
+                    }
+                    onBlur={() =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { questionLabel: selectedElement.questionLabel },
+                        true
+                      )
+                    }
+                    placeholder="e.g. Client Full Name"
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Field Type
+                    </label>
+                    <select
+                      value={selectedElement.fieldType}
+                      onChange={(e) =>
+                        onUpdateElement(selectedElement.id, {
+                          fieldType: e.target.value as FormFieldType,
+                        })
+                      }
+                      className="w-full px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    >
+                      <option value="text">Single Line</option>
+                      <option value="multiline">Paragraph</option>
+                      <option value="date">Date</option>
+                      <option value="checkbox">Checkbox</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Field Key
+                    </label>
+                    <input
+                      type="text"
+                      value={selectedElement.fieldKey}
+                      onChange={(e) =>
+                        onUpdateElement(
+                          selectedElement.id,
+                          {
+                            fieldKey: e.target.value
+                              .toLowerCase()
+                              .replace(/[^a-z0-9_]/g, '_'),
+                          },
+                          false
+                        )
+                      }
+                      className="w-full px-2 py-1.5 text-xs font-mono-tabular border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Current Value
+                  </label>
+                  {selectedElement.fieldType === 'checkbox' ? (
+                    <label className="flex items-center gap-2 text-xs text-slate-700 py-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={
+                          (formValues[selectedElement.fieldKey] ??
+                            selectedElement.defaultValue) === 'true'
+                        }
+                        onChange={(e) =>
+                          onUpdateFormValue(
+                            selectedElement.fieldKey,
+                            e.target.checked ? 'true' : 'false'
+                          )
+                        }
+                        className="rounded accent-blue-600"
+                      />
+                      <span>Checked</span>
+                    </label>
+                  ) : (
+                    <input
+                      type={selectedElement.fieldType === 'date' ? 'date' : 'text'}
+                      value={
+                        formValues[selectedElement.fieldKey] ??
+                        selectedElement.defaultValue
+                      }
+                      placeholder={selectedElement.placeholder}
+                      onChange={(e) =>
+                        onUpdateFormValue(selectedElement.fieldKey, e.target.value)
+                      }
+                      className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                    />
+                  )}
+                </div>
+
+                <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer pt-1">
+                  <span>Show Box Outline in Export</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedElement.showBoxBorder}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        showBoxBorder: e.target.checked,
+                      })
+                    }
+                    className="rounded accent-blue-600"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer">
+                  <span>Required in Questionnaire</span>
+                  <input
+                    type="checkbox"
+                    checked={selectedElement.required}
+                    onChange={(e) =>
+                      onUpdateElement(selectedElement.id, {
+                        required: e.target.checked,
+                      })
+                    }
+                    className="rounded accent-blue-600"
+                  />
+                </label>
+
+                {renderStyleMatcher(
+                  selectedElement,
+                  (formValues[selectedElement.fieldKey] ??
+                    selectedElement.defaultValue) ||
+                    selectedElement.placeholder ||
+                    'Sample Output Text'
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+};

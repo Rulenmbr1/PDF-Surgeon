@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "PDF Surgeon",
+  "short_name": "PDF Surgeon",
+  "description": "Portable offline PDF editor with whiteout, text, images, layers, font matching, and template questionnaires.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#EEF2F6",
+  "theme_color": "#0F172A",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

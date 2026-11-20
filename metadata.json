@@ -1,0 +1,6 @@
+{
+  "name": "PDF Surgeon",
+  "description": "Portable offline PDF editor with whiteout, text and image insertion, layer ordering, font identification, and questionnaire-driven templates.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
