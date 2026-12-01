@@ -6,9 +6,22 @@ export interface DesktopSaveResult {
   rootDir: string;
 }
 
+export interface DesktopDeleteResult {
+  deleted: boolean;
+  fileName: string;
+  targetPath: string;
+}
+
+export interface TemplateSaveResult {
+  savedPath: string;
+  fileName: string;
+  templatesDir: string;
+}
+
 export interface PdfSurgeonDesktopBridge {
   isDesktop: boolean;
   getRootDir: () => Promise<string>;
+  getTemplatesDir: () => Promise<string>;
   saveBinaryToRoot: (
     fileName: string,
     bytes: Uint8Array
@@ -17,11 +30,16 @@ export interface PdfSurgeonDesktopBridge {
     fileName: string,
     text: string
   ) => Promise<DesktopSaveResult>;
+  deleteFileFromRoot: (fileName: string) => Promise<DesktopDeleteResult>;
+  fetchUrlBytes: (url: string) => Promise<Uint8Array>;
   readTemplates: () => Promise<DocumentTemplate[]>;
+  saveTemplateFile: (template: DocumentTemplate) => Promise<TemplateSaveResult>;
+  deleteTemplateFile: (templateId: string) => Promise<{ deleted: boolean }>;
   writeTemplates: (
     templates: DocumentTemplate[]
   ) => Promise<{ savedPath: string; rootDir: string }>;
   openRootFolder: () => Promise<string>;
+  openTemplatesFolder: () => Promise<string>;
 }
 
 declare global {
@@ -50,6 +68,18 @@ export async function getAppRootDirectory(): Promise<string | null> {
 export async function openAppRootDirectory(): Promise<void> {
   if (!isDesktopExecutable()) return;
   await window.pdfSurgeonDesktop!.openRootFolder();
+}
+
+export async function openTemplatesDirectory(): Promise<void> {
+  if (!isDesktopExecutable()) return;
+  await window.pdfSurgeonDesktop!.openTemplatesFolder();
+}
+
+export async function deleteSavedRootFile(
+  fileName: string
+): Promise<DesktopDeleteResult | null> {
+  if (!isDesktopExecutable()) return null;
+  return window.pdfSurgeonDesktop!.deleteFileFromRoot(fileName);
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -94,12 +124,16 @@ export async function listSavedTemplates(): Promise<DocumentTemplate[]> {
   }
 }
 
-export async function saveTemplateLocally(template: DocumentTemplate): Promise<void> {
+export async function saveTemplateLocally(
+  template: DocumentTemplate
+): Promise<{ mode: 'folder' | 'indexeddb'; fileName?: string; savedPath?: string }> {
   if (isDesktopExecutable()) {
-    const existing = await listSavedTemplates();
-    const filtered = existing.filter((t) => t.id !== template.id);
-    await window.pdfSurgeonDesktop!.writeTemplates([template, ...filtered]);
-    return;
+    const res = await window.pdfSurgeonDesktop!.saveTemplateFile(template);
+    return {
+      mode: 'folder',
+      fileName: res.fileName,
+      savedPath: res.savedPath,
+    };
   }
 
   const db = await openDb();
@@ -110,14 +144,12 @@ export async function saveTemplateLocally(template: DocumentTemplate): Promise<v
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
   });
+  return { mode: 'indexeddb' };
 }
 
 export async function deleteTemplateLocally(id: string): Promise<void> {
   if (isDesktopExecutable()) {
-    const existing = await listSavedTemplates();
-    await window.pdfSurgeonDesktop!.writeTemplates(
-      existing.filter((t) => t.id !== id)
-    );
+    await window.pdfSurgeonDesktop!.deleteTemplateFile(id);
     return;
   }
 

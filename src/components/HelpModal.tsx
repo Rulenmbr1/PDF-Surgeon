@@ -3,6 +3,7 @@ import {
   ClipboardList,
   Eraser,
   FileInput,
+  Globe,
   HelpCircle,
   ImagePlus,
   Keyboard,
@@ -49,7 +50,7 @@ const TOOL_GUIDES: FeatureGuideItem[] = [
     shortcut: 'W',
     icon: <Eraser className="w-4 h-4 text-slate-700" />,
     description:
-      'Drag a rectangle (or click to place a default box) to cover existing PDF content. Resize down to 2pt × 2pt with corner and edge handles, change fill color to match paper tone, or adjust opacity.',
+      'Drag a rectangle (or click to place a default box) to cover existing PDF content. After whiting out an area, you will be asked whether to add a matching-size Form Field or Text Box on top, which can then be moved or resized freely.',
   },
   {
     title: 'Insert & Format Text',
@@ -72,17 +73,17 @@ const TOOL_GUIDES: FeatureGuideItem[] = [
       'Click Match Font (or Pick Sample on a Text or Form Field), then click any text directly on the PDF page to copy its exact font, size, bold/italic weight, and color. All detected document styles also appear in the left Fonts tab and Output Style dropdown.',
   },
   {
-    title: 'Form Fields & Template Creator',
+    title: 'Template Creation Mode & Form Fields',
     shortcut: 'F',
     icon: <FileInput className="w-4 h-4 text-amber-600" />,
     description:
-      'Place user-defined Single Line, Paragraph, Date, or Checkbox fields. Set each field’s Questionnaire Prompt, Field Key, optional box border, and Output Style (Match Sample). Save the layout via Save Template to reuse it offline.',
+      'When opening a local PDF, choose Yes, Make Template (or toggle Template Mode) to start with Whiteout selected. Every whited-out box automatically places a matching-size Form Field whose font, size, weight, and color match the text underneath. Use Duplicate (Same Value) or Ctrl+D (or Link to another field) to repeat one value across multiple spots while keeping each copy’s own bold, italic, font, size, color, and alignment, and save to the Templates folder when done.',
   },
   {
-    title: 'Guided Questionnaire Auto-Fill',
+    title: 'Template Worksheet Auto-Fill',
     icon: <ClipboardList className="w-4 h-4 text-blue-600" />,
     description:
-      'When opening a template or clicking Fill Questionnaire, answer the prompt list once to populate every mapped field across the document automatically, then export the finished PDF.',
+      'Calling a saved template opens a Worksheet listing each Form Field and its description (if provided) with a blank input box. Enter new values once to populate the PDF and export.',
   },
   {
     title: 'Layer Z-Order Editor',
@@ -103,10 +104,16 @@ const TOOL_GUIDES: FeatureGuideItem[] = [
       'Open Settings in the tool ribbon to toggle Show Text Alignment Guidelines (on by default), Snap to Alignment Guidelines (off by default), and Snap to 4pt Grid (off by default).',
   },
   {
-    title: 'Offline Portable Saving & Root Folder',
+    title: 'Offline Portable Saving & Templates Folder',
     icon: <LayoutTemplate className="w-4 h-4 text-slate-700" />,
     description:
-      'All PDF rendering, font detection, editing, and exporting happens offline on your device. When running as the Windows portable .exe, exported PDFs (*_edited.pdf), saved templates (pdf-surgeon-templates.json), and exported .pdfsurgeon.json files are written directly to the .exe root folder.',
+      'All PDF rendering, font detection, editing, and exporting happens offline on your device. When running as the Windows portable .exe, exported PDFs (*_edited.pdf) save directly to the .exe root folder and reusable templates save inside the root Templates folder.',
+  },
+  {
+    title: 'Online PDF Finder (By Filename)',
+    icon: <Globe className="w-4 h-4 text-blue-600" />,
+    description:
+      'Optional online tool (Find PDF) that searches public document archives (Internet Archive & Wikimedia Commons) strictly for .pdf files by name. Open a file in temporary memory first, then choose Save to Drive or Delete to discard it or remove a saved file from disk.',
   },
 ];
 
@@ -114,6 +121,7 @@ const SHORTCUTS: [string, string][] = [
   ['V / X / W / T / F / I', 'Switch between Select, Cut/Move, Whiteout, Text, Form Field, Match Font'],
   ['Ctrl + Z / Ctrl + Y', 'Undo / Redo (also Ctrl + Shift + Z)'],
   ['Ctrl + C / Ctrl + X / Ctrl + V', 'Copy / Cut / Paste selected layer or marquee cutout'],
+  ['Ctrl + D', 'Duplicate selected layer (repeats same Form Field value)'],
   ['Arrow Keys', 'Nudge selected item by 1pt'],
   ['Shift + Arrow Keys', 'Nudge selected item by 8pt'],
   ['Alt + Arrow Keys', 'Micro-nudge selected item by 0.25pt'],

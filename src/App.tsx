@@ -6,10 +6,20 @@ import { PdfCanvasWorkspace } from './components/PdfCanvasWorkspace';
 import { PortableGuideModal } from './components/PortableGuideModal';
 import { QuestionnaireModal } from './components/QuestionnaireModal';
 import { RightInspector } from './components/RightInspector';
+import {
+  SaveTemplatePromptModal,
+  type FieldDetailDraft,
+} from './components/SaveTemplatePromptModal';
+import { TemplateOfferModal } from './components/TemplateOfferModal';
 import { TemplatesModal } from './components/TemplatesModal';
 import { ToolRibbon } from './components/ToolRibbon';
 import { TopBar } from './components/TopBar';
+import { WebPdfSearchModal } from './components/WebPdfSearchModal';
 import { WelcomeScreen } from './components/WelcomeScreen';
+import {
+  WhiteoutFollowUpModal,
+  type WhiteoutFollowUpTarget,
+} from './components/WhiteoutFollowUpModal';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import type {
   ActiveTextStyle,
@@ -33,10 +43,12 @@ import {
   exportEditedPdf,
   formatFontFamilyName,
   loadPdfDocument,
+  matchTextStyleUnderRect,
 } from './utils/pdfEngine';
 import {
   analyzeMarqueeSelection,
   copyCutoutToSystemClipboard,
+  sampleBackgroundHexForRect,
   type CutoutAnalysisResult,
   type MarqueeRect,
 } from './utils/cutoutEngine';
@@ -46,6 +58,7 @@ import {
   isDesktopExecutable,
   listSavedTemplates,
   openAppRootDirectory,
+  openTemplatesDirectory,
   savePdfToOutput,
   saveTemplateLocally,
   uint8ArrayToBase64,
@@ -94,6 +107,13 @@ export default function App() {
   ]);
   const [historyIndex, setHistoryIndex] = useState<number>(0);
 
+  const elementsRef = useRef<PageElement[]>(elements);
+  elementsRef.current = elements;
+  const formValuesRef = useRef<Record<string, string>>(formValues);
+  formValuesRef.current = formValues;
+  const historyIndexRef = useRef<number>(historyIndex);
+  historyIndexRef.current = historyIndex;
+
   // Tool & Style state
   const [activeTool, setActiveTool] = useState<EditorTool>('select');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -123,6 +143,17 @@ export default function App() {
   const [showPortableModal, setShowPortableModal] = useState<boolean>(false);
   const [showSettingsModal, setShowSettingsModal] = useState<boolean>(false);
   const [showHelpModal, setShowHelpModal] = useState<boolean>(false);
+  const [showWebSearchModal, setShowWebSearchModal] = useState<boolean>(false);
+  const [showTemplateOfferModal, setShowTemplateOfferModal] = useState<boolean>(false);
+  const [showSaveTemplatePromptModal, setShowSaveTemplatePromptModal] =
+    useState<boolean>(false);
+  const [templateCreationMode, setTemplateCreationMode] = useState<boolean>(false);
+  const [hasUnsavedTemplateWork, setHasUnsavedTemplateWork] = useState<boolean>(false);
+  const [pendingPostSaveAction, setPendingPostSaveAction] = useState<
+    null | 'goHome' | 'exitTemplateMode' | 'exportPdf'
+  >(null);
+  const [pendingWhiteout, setPendingWhiteout] =
+    useState<WhiteoutFollowUpTarget | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Hidden file inputs
@@ -156,40 +187,58 @@ export default function App() {
         elements: nextElements.map((el) => ({ ...el })),
         formValues: { ...nextFormValues },
       };
+      elementsRef.current = snap.elements;
+      formValuesRef.current = snap.formValues;
       setElements(snap.elements);
       setFormValues(snap.formValues);
+
+      const curIdx = historyIndexRef.current;
+      const nextIdx = Math.min(59, curIdx + 1);
+      historyIndexRef.current = nextIdx;
       setHistory((prev) => {
-        const sliced = prev.slice(0, historyIndex + 1);
+        const sliced = prev.slice(0, curIdx + 1);
         return [...sliced, snap].slice(-60);
       });
-      setHistoryIndex((prev) => Math.min(59, prev + 1));
+      setHistoryIndex(nextIdx);
     },
-    [historyIndex]
+    []
   );
 
   const commitCurrentSnapshot = useCallback(() => {
-    commitState(elements, formValues);
-  }, [commitState, elements, formValues]);
+    commitState(elementsRef.current, formValuesRef.current);
+  }, [commitState]);
 
   const handleUndo = useCallback(() => {
-    if (historyIndex <= 0) return;
-    const nextIdx = historyIndex - 1;
+    const curIdx = historyIndexRef.current;
+    if (curIdx <= 0) return;
+    const nextIdx = curIdx - 1;
     const snap = history[nextIdx];
-    setElements(snap.elements.map((el) => ({ ...el })));
-    setFormValues({ ...snap.formValues });
+    const restoredEls = snap.elements.map((el) => ({ ...el }));
+    const restoredVals = { ...snap.formValues };
+    elementsRef.current = restoredEls;
+    formValuesRef.current = restoredVals;
+    historyIndexRef.current = nextIdx;
+    setElements(restoredEls);
+    setFormValues(restoredVals);
     setHistoryIndex(nextIdx);
     setSelectedId(null);
-  }, [history, historyIndex]);
+  }, [history]);
 
   const handleRedo = useCallback(() => {
-    if (historyIndex >= history.length - 1) return;
-    const nextIdx = historyIndex + 1;
+    const curIdx = historyIndexRef.current;
+    if (curIdx >= history.length - 1) return;
+    const nextIdx = curIdx + 1;
     const snap = history[nextIdx];
-    setElements(snap.elements.map((el) => ({ ...el })));
-    setFormValues({ ...snap.formValues });
+    const restoredEls = snap.elements.map((el) => ({ ...el }));
+    const restoredVals = { ...snap.formValues };
+    elementsRef.current = restoredEls;
+    formValuesRef.current = restoredVals;
+    historyIndexRef.current = nextIdx;
+    setElements(restoredEls);
+    setFormValues(restoredVals);
     setHistoryIndex(nextIdx);
     setSelectedId(null);
-  }, [history, historyIndex]);
+  }, [history]);
 
   // Load a PDF byte array into editor
   const openPdfBuffer = useCallback(
@@ -199,7 +248,7 @@ export default function App() {
       initialElements: PageElement[] = [],
       initialFormValues: Record<string, string> = {},
       openQuestionnaireAfter = false
-    ) => {
+    ): Promise<boolean> => {
       setIsLoadingDoc(true);
       try {
         const { pages: loadedPages, detectedStyles: styles } =
@@ -211,6 +260,11 @@ export default function App() {
         setCurrentPageIndex(0);
         setSelectedId(null);
         setActiveTool('select');
+        setTemplateCreationMode(false);
+        setHasUnsavedTemplateWork(false);
+        setPendingWhiteout(null);
+        setShowSaveTemplatePromptModal(false);
+        setPendingPostSaveAction(null);
 
         // Adopt primary body font detected from PDF automatically if available
         if (styles.length > 0) {
@@ -229,6 +283,9 @@ export default function App() {
           elements: initialElements,
           formValues: initialFormValues,
         };
+        elementsRef.current = initialElements;
+        formValuesRef.current = initialFormValues;
+        historyIndexRef.current = 0;
         setElements(initialElements);
         setFormValues(initialFormValues);
         setHistory([initSnap]);
@@ -240,10 +297,12 @@ export default function App() {
         ) {
           setShowQuestionnaireModal(true);
         }
+        return true;
       } catch (err) {
         const msg =
           err instanceof Error ? err.message : 'Unable to parse PDF document.';
         showToast(`Error: ${msg}`);
+        return false;
       } finally {
         setIsLoadingDoc(false);
       }
@@ -253,8 +312,11 @@ export default function App() {
 
   const handleOpenPdfFile = async (file: File) => {
     const buffer = await file.arrayBuffer();
-    await openPdfBuffer(new Uint8Array(buffer), file.name);
-    showToast(`Opened ${file.name}`);
+    const ok = await openPdfBuffer(new Uint8Array(buffer), file.name);
+    if (ok) {
+      showToast(`Opened ${file.name}`);
+      setShowTemplateOfferModal(true);
+    }
   };
 
   const handleCreateBlankPdf = async (preset: 'letter' | 'a4' = 'letter') => {
@@ -411,16 +473,189 @@ export default function App() {
         defaultValue: '',
         fieldType: rect.height > 48 ? 'multiline' : 'text',
         required: false,
-        showBoxBorder: true,
+        showBoxBorder: false,
         ...activeStyle,
       };
       newEl = el;
+    }
+
+    const buildMatchedFormField = (
+      rectBox: { x: number; y: number; width: number; height: number },
+      pageIdx: number,
+      currentEls: PageElement[]
+    ): FormFieldElement => {
+      const existingKeys = new Set(
+        currentEls
+          .filter((el): el is FormFieldElement => el.type === 'formField')
+          .map((el) => el.fieldKey)
+      );
+      let fieldNum =
+        currentEls.filter((el) => el.type === 'formField').length + 1;
+      while (existingKeys.has(`field_${fieldNum}`)) {
+        fieldNum += 1;
+      }
+
+      const matched = matchTextStyleUnderRect(
+        pages[pageIdx],
+        rectBox,
+        activeStyle
+      );
+
+      return {
+        id: makeId('field'),
+        type: 'formField',
+        pageIndex: pageIdx,
+        name: `Field ${fieldNum}`,
+        x: rectBox.x,
+        y: rectBox.y,
+        width: rectBox.width,
+        height: rectBox.height,
+        visible: true,
+        locked: false,
+        fieldKey: `field_${fieldNum}`,
+        questionLabel: `Field ${fieldNum}`,
+        description: '',
+        placeholder: '',
+        defaultValue: '',
+        fieldType: matched.fieldType,
+        required: false,
+        showBoxBorder: false,
+        fontFamily: matched.fontFamily,
+        fontSize: matched.fontSize,
+        bold: matched.bold,
+        italic: matched.italic,
+        color: matched.color,
+        align: matched.align,
+      };
+    };
+
+    if (tool === 'whiteout') {
+      const createdWhiteoutId = newEl.id;
+      const targetPage = pages[currentPageIndex];
+      sampleBackgroundHexForRect(targetPage, rect).then((bgHex) => {
+        if (bgHex === '#ffffff') return;
+        setElements((prev) => {
+          const updated = prev.map((el) =>
+            el.id === createdWhiteoutId && el.type === 'whiteout'
+              ? { ...el, fillColor: bgHex }
+              : el
+          );
+          elementsRef.current = updated;
+          return updated;
+        });
+      });
+    }
+
+    if (tool === 'whiteout' && templateCreationMode) {
+      const autoField = buildMatchedFormField(rect, currentPageIndex, elements);
+      const next = [...elements, newEl, autoField];
+      commitState(next, formValues);
+      setSelectedId(autoField.id);
+      setActiveTool('whiteout');
+      setHasUnsavedTemplateWork(true);
+      showToast(
+        `Matched form field created (${formatFontFamilyName(autoField.fontFamily)} ${autoField.fontSize}pt)`
+      );
+      return;
     }
 
     const next = [...elements, newEl];
     commitState(next, formValues);
     setSelectedId(newEl.id);
     setActiveTool('select');
+
+    if (tool === 'whiteout') {
+      setPendingWhiteout({
+        pageIndex: currentPageIndex,
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      });
+    }
+  };
+
+  const handleConfirmWhiteoutFollowUp = (kind: 'text' | 'formField') => {
+    if (!pendingWhiteout) return;
+    const currentEls = elementsRef.current;
+    const currentVals = formValuesRef.current;
+    const countOfType = currentEls.filter((el) => el.type === kind).length + 1;
+    const matched = matchTextStyleUnderRect(
+      pages[pendingWhiteout.pageIndex],
+      pendingWhiteout,
+      activeStyle
+    );
+
+    let newEl: PageElement;
+    if (kind === 'text') {
+      const el: TextElement = {
+        id: makeId('text'),
+        type: 'text',
+        pageIndex: pendingWhiteout.pageIndex,
+        name: `Text ${countOfType}`,
+        x: pendingWhiteout.x,
+        y: pendingWhiteout.y,
+        width: pendingWhiteout.width,
+        height: pendingWhiteout.height,
+        visible: true,
+        locked: false,
+        text: 'New text',
+        fontFamily: matched.fontFamily,
+        fontSize: matched.fontSize,
+        bold: matched.bold,
+        italic: matched.italic,
+        color: matched.color,
+        align: matched.align,
+      };
+      newEl = el;
+    } else {
+      const existingKeys = new Set(
+        currentEls
+          .filter((el): el is FormFieldElement => el.type === 'formField')
+          .map((el) => el.fieldKey)
+      );
+      let fieldNum = countOfType;
+      while (existingKeys.has(`field_${fieldNum}`)) {
+        fieldNum += 1;
+      }
+      const el: FormFieldElement = {
+        id: makeId('field'),
+        type: 'formField',
+        pageIndex: pendingWhiteout.pageIndex,
+        name: `Field ${fieldNum}`,
+        x: pendingWhiteout.x,
+        y: pendingWhiteout.y,
+        width: pendingWhiteout.width,
+        height: pendingWhiteout.height,
+        visible: true,
+        locked: false,
+        fieldKey: `field_${fieldNum}`,
+        questionLabel: `Field ${fieldNum}`,
+        description: '',
+        placeholder: '',
+        defaultValue: '',
+        fieldType: matched.fieldType,
+        required: false,
+        showBoxBorder: false,
+        fontFamily: matched.fontFamily,
+        fontSize: matched.fontSize,
+        bold: matched.bold,
+        italic: matched.italic,
+        color: matched.color,
+        align: matched.align,
+      };
+      newEl = el;
+    }
+
+    commitState([...currentEls, newEl], currentVals);
+    setSelectedId(newEl.id);
+    setActiveTool('select');
+    setPendingWhiteout(null);
+    showToast(
+      kind === 'text'
+        ? 'Text box placed over whiteout — double-click to type or drag handles to resize'
+        : 'Form field placed over whiteout — drag handles to resize freely'
+    );
   };
 
   // Insert or replace image from device
@@ -489,9 +724,13 @@ export default function App() {
   // Preview update (no history push until commit)
   const handlePreviewUpdateElement = useCallback(
     (id: string, patch: Partial<PageElement>) => {
-      setElements((prev) =>
-        prev.map((el) => (el.id === id ? ({ ...el, ...patch } as PageElement) : el))
-      );
+      setElements((prev) => {
+        const next = prev.map((el) =>
+          el.id === id ? ({ ...el, ...patch } as PageElement) : el
+        );
+        elementsRef.current = next;
+        return next;
+      });
     },
     []
   );
@@ -502,15 +741,43 @@ export default function App() {
     patch: Partial<PageElement>,
     commit = true
   ) => {
-    const next = elements.map((el) =>
+    const next = elementsRef.current.map((el) =>
       el.id === id ? ({ ...el, ...patch } as PageElement) : el
     );
+    elementsRef.current = next;
     if (commit) {
-      commitState(next, formValues);
+      commitState(next, formValuesRef.current);
     } else {
       setElements(next);
     }
+
+    if (selectedId === id) {
+      const updatedEl = next.find((el) => el.id === id);
+      if (
+        updatedEl &&
+        (updatedEl.type === 'text' || updatedEl.type === 'formField')
+      ) {
+        setActiveStyle({
+          fontFamily: updatedEl.fontFamily,
+          fontSize: updatedEl.fontSize,
+          bold: updatedEl.bold,
+          italic: updatedEl.italic,
+          color: updatedEl.color,
+          align: updatedEl.align,
+        });
+      }
+    }
   };
+
+  const handleSelectElementWithPage = useCallback((id: string | null) => {
+    if (id) {
+      const target = elementsRef.current.find((el) => el.id === id);
+      if (target && target.pageIndex !== currentPageIndex) {
+        setCurrentPageIndex(target.pageIndex);
+      }
+    }
+    setSelectedId(id);
+  }, [currentPageIndex]);
 
   const handleDeleteElement = useCallback(
     (id: string) => {
@@ -519,6 +786,90 @@ export default function App() {
       if (selectedId === id) setSelectedId(null);
     },
     [commitState, elements, formValues, selectedId]
+  );
+
+  const handleDuplicateElement = useCallback(
+    (id: string) => {
+      const curEls = elementsRef.current;
+      const curVals = formValuesRef.current;
+      const src = curEls.find((el) => el.id === id);
+      const page = pages[currentPageIndex];
+      if (!src || !page) return;
+
+      const newId = makeId(src.type);
+      const offset = src.pageIndex === currentPageIndex ? 16 : 0;
+      const cloned: PageElement = {
+        ...src,
+        id: newId,
+        pageIndex: currentPageIndex,
+        name: `${src.name} Copy`,
+        x: Math.max(0, Math.min(page.widthPt - src.width, src.x + offset)),
+        y: Math.max(0, Math.min(page.heightPt - src.height, src.y + offset)),
+      };
+
+      commitState([...curEls, cloned], curVals);
+      setActiveTool('select');
+      setSelectedId(newId);
+      if (cloned.type === 'formField') {
+        showToast(
+          `Duplicated "${cloned.questionLabel || cloned.name}" — shares value via "${cloned.fieldKey}"; style this copy independently`
+        );
+      } else {
+        showToast(`Duplicated "${src.name}"`);
+      }
+    },
+    [commitState, currentPageIndex, pages, showToast]
+  );
+
+  const handleLinkFormField = useCallback(
+    (id: string, targetFieldKey: string | null) => {
+      const curEls = elementsRef.current;
+      const curVals = formValuesRef.current;
+      const src = curEls.find((el) => el.id === id);
+      if (!src || src.type !== 'formField') return;
+
+      if (targetFieldKey === null) {
+        const usedKeys = new Set(
+          curEls
+            .filter((el): el is FormFieldElement => el.type === 'formField')
+            .map((el) => el.fieldKey)
+        );
+        let num = curEls.filter((el) => el.type === 'formField').length + 1;
+        while (usedKeys.has(`field_${num}`)) num += 1;
+        const nextKey = `field_${num}`;
+        const updated = curEls.map((el) =>
+          el.id === id && el.type === 'formField'
+            ? { ...el, fieldKey: nextKey }
+            : el
+        );
+        commitState(updated, curVals);
+        showToast(`Unlinked field — new independent key "${nextKey}"`);
+        return;
+      }
+
+      const target = curEls.find(
+        (el): el is FormFieldElement =>
+          el.type === 'formField' && el.fieldKey === targetFieldKey
+      );
+      if (!target) return;
+
+      const updated = curEls.map((el) =>
+        el.id === id && el.type === 'formField'
+          ? {
+              ...el,
+              fieldKey: target.fieldKey,
+              fieldType: target.fieldType,
+              questionLabel: target.questionLabel,
+              description: target.description,
+            }
+          : el
+      );
+      commitState(updated, curVals);
+      showToast(
+        `Linked to "${target.questionLabel || target.fieldKey}" — shares value while keeping this spot's own text format`
+      );
+    },
+    [commitState, showToast]
   );
 
   // Layer Reordering within current page (while preserving array Z-order)
@@ -581,7 +932,7 @@ export default function App() {
     setActiveStyle(nextStyle);
 
     if (selectedId) {
-      const sel = elements.find((el) => el.id === selectedId);
+      const sel = elementsRef.current.find((el) => el.id === selectedId);
       if (sel && (sel.type === 'text' || sel.type === 'formField')) {
         handleUpdateElement(selectedId, patch, true);
       }
@@ -658,8 +1009,13 @@ export default function App() {
   };
 
   // Template management
-  const handleSaveCurrentTemplate = async (name: string, description: string) => {
+  const handleSaveCurrentTemplate = async (
+    name: string,
+    description: string,
+    overrideElements?: PageElement[]
+  ) => {
     if (!pdfBytes) return;
+    const elsToSave = overrideElements ?? elementsRef.current;
     const tpl: DocumentTemplate = {
       id: makeId('tpl'),
       name,
@@ -667,13 +1023,72 @@ export default function App() {
       createdAt: Date.now(),
       updatedAt: Date.now(),
       pdfBase64: uint8ArrayToBase64(pdfBytes),
-      elements,
+      elements: elsToSave,
       pageCount: pages.length,
-      fieldCount: elements.filter((el) => el.type === 'formField').length,
+      fieldCount: elsToSave.filter((el) => el.type === 'formField').length,
     };
-    await saveTemplateLocally(tpl);
+    const res = await saveTemplateLocally(tpl);
     await refreshTemplates();
-    showToast(`Saved template "${name}" offline`);
+    setHasUnsavedTemplateWork(false);
+    if (res.mode === 'folder') {
+      showToast(`Saved template to Templates/${res.fileName}`);
+    } else {
+      showToast(`Saved template "${name}" offline`);
+    }
+  };
+
+  const runPostSaveAction = async (
+    action: null | 'goHome' | 'exitTemplateMode' | 'exportPdf'
+  ) => {
+    if (action === 'goHome') {
+      setPdfBytes(null);
+      setPages([]);
+      setSelectedId(null);
+      setTemplateCreationMode(false);
+      setHasUnsavedTemplateWork(false);
+    } else if (action === 'exitTemplateMode') {
+      setTemplateCreationMode(false);
+      setHasUnsavedTemplateWork(false);
+      setActiveTool('select');
+    } else if (action === 'exportPdf') {
+      setTemplateCreationMode(false);
+      setHasUnsavedTemplateWork(false);
+      await handleExportPdf();
+    }
+  };
+
+  const handleSaveFromTemplatePrompt = async (
+    name: string,
+    description: string,
+    fieldUpdates: FieldDetailDraft[]
+  ) => {
+    const updateMap = new Map(fieldUpdates.map((d) => [d.id, d]));
+    const updatedEls = elementsRef.current.map((el) => {
+      if (el.type !== 'formField') return el;
+      const upd = updateMap.get(el.id);
+      if (!upd) return el;
+      const trimmedLabel = upd.questionLabel.trim();
+      const trimmedDesc = upd.description.trim();
+      return {
+        ...el,
+        fieldKey: upd.fieldKey || el.fieldKey,
+        questionLabel: trimmedLabel || el.questionLabel,
+        description: trimmedDesc || undefined,
+      };
+    });
+
+    commitState(updatedEls, formValuesRef.current);
+    await handleSaveCurrentTemplate(name, description, updatedEls);
+    setShowSaveTemplatePromptModal(false);
+
+    const nextAction = pendingPostSaveAction;
+    setPendingPostSaveAction(null);
+    if (nextAction) {
+      await runPostSaveAction(nextAction);
+    } else {
+      setTemplateCreationMode(false);
+      setActiveTool('select');
+    }
   };
 
   const handleLoadTemplate = async (
@@ -851,11 +1266,81 @@ export default function App() {
       fillColor: marqueeAnalysis.backgroundColor,
       opacity: 1,
     };
+
+    if (templateCreationMode) {
+      const existingKeys = new Set(
+        elements
+          .filter((el): el is FormFieldElement => el.type === 'formField')
+          .map((el) => el.fieldKey)
+      );
+      let fieldNum = elements.filter((el) => el.type === 'formField').length + 1;
+      while (existingKeys.has(`field_${fieldNum}`)) {
+        fieldNum += 1;
+      }
+      const matched = matchTextStyleUnderRect(
+        pages[currentPageIndex],
+        marqueeRect,
+        activeStyle
+      );
+      const autoField: FormFieldElement = {
+        id: makeId('field'),
+        type: 'formField',
+        pageIndex: currentPageIndex,
+        name: `Field ${fieldNum}`,
+        x: marqueeRect.x,
+        y: marqueeRect.y,
+        width: marqueeRect.width,
+        height: marqueeRect.height,
+        visible: true,
+        locked: false,
+        fieldKey: `field_${fieldNum}`,
+        questionLabel: `Field ${fieldNum}`,
+        description: '',
+        placeholder: '',
+        defaultValue: '',
+        fieldType: matched.fieldType,
+        required: false,
+        showBoxBorder: false,
+        fontFamily: matched.fontFamily,
+        fontSize: matched.fontSize,
+        bold: matched.bold,
+        italic: matched.italic,
+        color: matched.color,
+        align: matched.align,
+      };
+      commitState([...elements, bgPatch, autoField], formValues);
+      setMarqueeRect(null);
+      setMarqueeAnalysis(null);
+      setSelectedId(autoField.id);
+      setHasUnsavedTemplateWork(true);
+      showToast('Whited out & placed matching form field');
+      return;
+    }
+
     commitState([...elements, bgPatch], formValues);
     setMarqueeRect(null);
     setMarqueeAnalysis(null);
+    setSelectedId(bgPatch.id);
+    setPendingWhiteout({
+      pageIndex: currentPageIndex,
+      x: marqueeRect.x,
+      y: marqueeRect.y,
+      width: marqueeRect.width,
+      height: marqueeRect.height,
+    });
     showToast('Deleted foreground while keeping background intact');
-  }, [marqueeRect, marqueeAnalysis, elements, currentPageIndex, commitState, formValues, showToast]);
+  }, [
+    marqueeRect,
+    marqueeAnalysis,
+    elements,
+    currentPageIndex,
+    templateCreationMode,
+    pages,
+    activeStyle,
+    commitState,
+    formValues,
+    showToast,
+  ]);
 
   const handleCutMarqueeToClipboard = useCallback(async () => {
     if (!marqueeRect || !marqueeAnalysis) return;
@@ -958,7 +1443,13 @@ export default function App() {
       commitState([...elements, cloned], formValues);
       setActiveTool('select');
       setSelectedId(id);
-      showToast('Pasted layer');
+      if (cloned.type === 'formField') {
+        showToast(
+          `Pasted linked form field "${cloned.questionLabel || cloned.fieldKey}"`
+        );
+      } else {
+        showToast('Pasted layer');
+      }
     }
   }, [clipboardItem, pages, currentPageIndex, elements, formValues, commitState, showToast]);
 
@@ -1024,6 +1515,14 @@ export default function App() {
         }
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        if (selectedId) {
+          e.preventDefault();
+          handleDuplicateElement(selectedId);
+          return;
+        }
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
         if (clipboardItem) {
           e.preventDefault();
@@ -1033,7 +1532,14 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        if (marqueeRect) {
+        if (showSaveTemplatePromptModal) {
+          setShowSaveTemplatePromptModal(false);
+          setPendingPostSaveAction(null);
+        } else if (showTemplateOfferModal) {
+          setShowTemplateOfferModal(false);
+        } else if (pendingWhiteout) {
+          setPendingWhiteout(null);
+        } else if (marqueeRect) {
           setMarqueeRect(null);
           setMarqueeAnalysis(null);
         } else {
@@ -1094,10 +1600,14 @@ export default function App() {
     handleUndo,
     handleRedo,
     handleDeleteElement,
+    handleDuplicateElement,
     handleCopyMarquee,
     handleCutMarqueeToClipboard,
     handleDeleteMarquee,
     handlePaste,
+    pendingWhiteout,
+    showTemplateOfferModal,
+    showSaveTemplatePromptModal,
     showToast,
   ]);
 
@@ -1143,19 +1653,34 @@ export default function App() {
         onOpenFileClick={() => pdfInputRef.current?.click()}
         onNewBlank={() => handleCreateBlankPdf('letter')}
         onOpenTemplates={() => setShowTemplatesModal(true)}
+        onOpenWebSearch={() => setShowWebSearchModal(true)}
         onUndo={handleUndo}
         onRedo={handleRedo}
         onZoomChange={setZoom}
-        onExportPdf={() => handleExportPdf()}
+        onExportPdf={() => {
+          if (templateCreationMode && hasUnsavedTemplateWork) {
+            setPendingPostSaveAction('exportPdf');
+            setShowSaveTemplatePromptModal(true);
+            return;
+          }
+          handleExportPdf();
+        }}
         onOpenPortableGuide={() => setShowPortableModal(true)}
         onOpenHelp={() => setShowHelpModal(true)}
         onTriggerInstall={() => {
           install();
         }}
         onGoHome={() => {
+          if (templateCreationMode && hasUnsavedTemplateWork) {
+            setPendingPostSaveAction('goHome');
+            setShowSaveTemplatePromptModal(true);
+            return;
+          }
           setPdfBytes(null);
           setPages([]);
           setSelectedId(null);
+          setTemplateCreationMode(false);
+          setHasUnsavedTemplateWork(false);
         }}
       />
 
@@ -1176,8 +1701,72 @@ export default function App() {
             canPaste={!!clipboardItem}
             onPaste={handlePaste}
             onOpenQuestionnaire={() => setShowQuestionnaireModal(true)}
-            onSaveAsTemplate={() => setShowTemplatesModal(true)}
+            onSaveAsTemplate={() => {
+              if (templateCreationMode) {
+                setPendingPostSaveAction(null);
+                setShowSaveTemplatePromptModal(true);
+              } else {
+                setShowTemplatesModal(true);
+              }
+            }}
+            templateCreationMode={templateCreationMode}
+            onToggleTemplateMode={() => {
+              if (templateCreationMode) {
+                if (hasUnsavedTemplateWork) {
+                  setPendingPostSaveAction('exitTemplateMode');
+                  setShowSaveTemplatePromptModal(true);
+                } else {
+                  setTemplateCreationMode(false);
+                  setActiveTool('select');
+                }
+              } else {
+                setTemplateCreationMode(true);
+                setActiveTool('whiteout');
+                showToast('Template Mode ON — white out areas to add matched Form Fields');
+              }
+            }}
           />
+
+          {templateCreationMode && (
+            <div className="bg-blue-50 border-b border-blue-200 px-4 py-2 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="text-xs text-blue-950 flex flex-wrap items-center gap-2">
+                <span className="font-semibold">Template Creation Mode</span>
+                <span className="text-blue-800">
+                  Draw Whiteout boxes over areas to replace — matching Form Fields are created automatically (skip details now and edit anytime later).
+                </span>
+                <span className="font-mono-tabular text-[11px] text-blue-700">
+                  ({formFieldCount} {formFieldCount === 1 ? 'field' : 'fields'})
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hasUnsavedTemplateWork) {
+                      setPendingPostSaveAction('exitTemplateMode');
+                      setShowSaveTemplatePromptModal(true);
+                    } else {
+                      setTemplateCreationMode(false);
+                      setActiveTool('select');
+                    }
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100 rounded-md transition-colors cursor-pointer"
+                >
+                  Exit Mode
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPostSaveAction(null);
+                    setShowSaveTemplatePromptModal(true);
+                  }}
+                  className="px-3 py-1 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer"
+                >
+                  Done — Save to Templates
+                </button>
+              </div>
+            </div>
+          )}
 
           <div className="flex-1 min-h-0 flex relative">
             <LeftSidebar
@@ -1239,9 +1828,11 @@ export default function App() {
               formValues={formValues}
               detectedStyles={detectedStyles}
               isEyedropperActive={activeTool === 'eyedropper'}
-              onSelectElement={setSelectedId}
+              onSelectElement={handleSelectElementWithPage}
               onUpdateElement={handleUpdateElement}
               onDeleteElement={handleDeleteElement}
+              onDuplicateElement={handleDuplicateElement}
+              onLinkFormField={handleLinkFormField}
               onReorderLayer={handleReorderLayer}
               onMoveLayerToTarget={handleMoveLayerToTarget}
               onReplaceImageClick={(id) => {
@@ -1266,6 +1857,7 @@ export default function App() {
           onCreateBlankPdf={handleCreateBlankPdf}
           onLoadSampleDocument={handleLoadSampleDocument}
           onOpenTemplatesModal={() => setShowTemplatesModal(true)}
+          onOpenWebSearch={() => setShowWebSearchModal(true)}
           onLoadTemplate={handleLoadTemplate}
         />
       )}
@@ -1286,10 +1878,16 @@ export default function App() {
           {isDesktopExecutable() && toastMessage.startsWith('Saved ') && (
             <button
               type="button"
-              onClick={() => openAppRootDirectory()}
+              onClick={() =>
+                toastMessage.includes('Templates/')
+                  ? openTemplatesDirectory()
+                  : openAppRootDirectory()
+              }
               className="text-blue-300 hover:text-blue-200 underline underline-offset-2 cursor-pointer"
             >
-              Open Folder
+              {toastMessage.includes('Templates/')
+                ? 'Open Templates Folder'
+                : 'Open Folder'}
             </button>
           )}
         </div>
@@ -1307,7 +1905,7 @@ export default function App() {
           if (alsoExport) {
             await handleExportPdf(answers);
           } else {
-            showToast('Questionnaire answers populated into document');
+            showToast('Worksheet values populated into document');
           }
         }}
       />
@@ -1350,6 +1948,66 @@ export default function App() {
       <HelpModal
         isOpen={showHelpModal}
         onClose={() => setShowHelpModal(false)}
+      />
+
+      <WebPdfSearchModal
+        isOpen={showWebSearchModal}
+        onClose={() => setShowWebSearchModal(false)}
+        onOpenPdfBytes={async (bytes, name) => {
+          await openPdfBuffer(bytes, name);
+        }}
+        onDiscardLoadedPdfIfMatches={(discardedName) => {
+          if (fileName === discardedName) {
+            setPdfBytes(null);
+            setPages([]);
+            setElements([]);
+            setSelectedId(null);
+          }
+        }}
+        onNotify={showToast}
+      />
+
+      <WhiteoutFollowUpModal
+        target={pendingWhiteout}
+        onAddFormField={() => handleConfirmWhiteoutFollowUp('formField')}
+        onAddTextBox={() => handleConfirmWhiteoutFollowUp('text')}
+        onDismiss={() => setPendingWhiteout(null)}
+      />
+
+      <TemplateOfferModal
+        isOpen={showTemplateOfferModal}
+        fileName={fileName}
+        pageCount={pages.length}
+        onAcceptTemplateMode={() => {
+          setShowTemplateOfferModal(false);
+          setTemplateCreationMode(true);
+          setActiveTool('whiteout');
+          showToast(
+            'Template Mode active — white out areas to auto-create matched Form Fields'
+          );
+        }}
+        onDeclineTemplateMode={() => {
+          setShowTemplateOfferModal(false);
+          setTemplateCreationMode(false);
+        }}
+      />
+
+      <SaveTemplatePromptModal
+        isOpen={showSaveTemplatePromptModal}
+        defaultName={fileName}
+        elements={elements}
+        isExitFlow={pendingPostSaveAction !== null}
+        onSaveTemplate={handleSaveFromTemplatePrompt}
+        onSkipAndProceed={async () => {
+          const nextAction = pendingPostSaveAction;
+          setShowSaveTemplatePromptModal(false);
+          setPendingPostSaveAction(null);
+          await runPostSaveAction(nextAction);
+        }}
+        onClose={() => {
+          setShowSaveTemplatePromptModal(false);
+          setPendingPostSaveAction(null);
+        }}
       />
     </div>
   );

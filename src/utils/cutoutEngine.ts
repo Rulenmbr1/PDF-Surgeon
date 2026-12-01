@@ -296,3 +296,37 @@ export async function copyCutoutToSystemClipboard(
 
   return 'internal-only';
 }
+
+export async function sampleBackgroundHexForRect(
+  page: RenderedPageData | undefined,
+  rect: MarqueeRect
+): Promise<string> {
+  if (!page?.imageDataUrl) return '#ffffff';
+  try {
+    const img = await loadImage(page.imageDataUrl);
+    const scaleX = img.naturalWidth / page.widthPt;
+    const scaleY = img.naturalHeight / page.heightPt;
+
+    const sx = Math.max(0, Math.floor(rect.x * scaleX));
+    const sy = Math.max(0, Math.floor(rect.y * scaleY));
+    const sw = Math.max(2, Math.min(img.naturalWidth - sx, Math.ceil(rect.width * scaleX)));
+    const sh = Math.max(2, Math.min(img.naturalHeight - sy, Math.ceil(rect.height * scaleY)));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = sw;
+    canvas.height = sh;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return '#ffffff';
+
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    const data = ctx.getImageData(0, 0, sw, sh).data;
+    const bg = detectBorderBackgroundRgb(data, sw, sh);
+
+    if (bg.r >= 246 && bg.g >= 246 && bg.b >= 246) {
+      return '#ffffff';
+    }
+    return rgbToHex(bg.r, bg.g, bg.b);
+  } catch {
+    return '#ffffff';
+  }
+}

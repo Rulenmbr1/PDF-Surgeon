@@ -1,11 +1,15 @@
 import React, { useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowDown,
   ArrowDownToLine,
   ArrowUp,
   ArrowUpToLine,
   Bold,
   ClipboardList,
+  Copy,
   Eraser,
   Eye,
   EyeOff,
@@ -13,10 +17,12 @@ import {
   Image as ImageIcon,
   Italic,
   Layers,
+  Link2,
   Lock,
   Pipette,
   Trash2,
   Type,
+  Unlink2,
   Unlock,
 } from 'lucide-react';
 import type {
@@ -41,6 +47,8 @@ interface RightInspectorProps {
   onSelectElement: (id: string | null) => void;
   onUpdateElement: (id: string, patch: Partial<PageElement>, commitHistory?: boolean) => void;
   onDeleteElement: (id: string) => void;
+  onDuplicateElement: (id: string) => void;
+  onLinkFormField: (id: string, targetFieldKey: string | null) => void;
   onReorderLayer: (
     id: string,
     direction: 'up' | 'down' | 'front' | 'back'
@@ -65,6 +73,8 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
   onSelectElement,
   onUpdateElement,
   onDeleteElement,
+  onDuplicateElement,
+  onLinkFormField,
   onReorderLayer,
   onMoveLayerToTarget,
   onReplaceImageClick,
@@ -94,22 +104,39 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
     }
   };
 
+  const formatCompactStyle = (el: TextElement | FormFieldElement) => {
+    const parts = [`${el.fontSize}pt`];
+    if (el.bold) parts.push('Bold');
+    if (el.italic) parts.push('Italic');
+    return parts.join(' ');
+  };
+
   const getLayerSubtitle = (el: PageElement) => {
     if (el.type === 'text') return el.text.trim().slice(0, 26) || 'Empty text';
-    if (el.type === 'formField') return el.questionLabel || el.fieldKey;
+    if (el.type === 'formField') {
+      return `${el.questionLabel || el.fieldKey} · ${formatCompactStyle(el)}`;
+    }
     if (el.type === 'whiteout') return `Whiteout · ${Math.round(el.width)}×${Math.round(el.height)}`;
     return `Image · ${Math.round(el.width)}×${Math.round(el.height)}`;
   };
 
   const renderStyleMatcher = (
     el: TextElement | FormFieldElement,
-    previewText: string
+    previewText: string,
+    isLinkedFieldSpot = false
   ) => (
     <div className="pt-2.5 mt-1 border-t border-slate-200 space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold text-slate-800">
-          Output Style (Match Sample)
-        </span>
+        <div>
+          <span className="text-[11px] font-semibold text-slate-800 block">
+            {el.type === 'formField' ? "This Spot's Text Format" : 'Output Style (Match Sample)'}
+          </span>
+          {el.type === 'formField' && isLinkedFieldSpot && (
+            <span className="text-[10px] text-slate-500 block">
+              Independent per copy — only the value is shared
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={onActivateEyedropper}
@@ -199,7 +226,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -229,14 +256,41 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </button>
         </div>
 
-        <label className="flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
-          <span className="font-mono-tabular uppercase">{el.color}</span>
+        <div className="flex items-center gap-0.5 border border-slate-200 rounded bg-white p-0.5">
+          {(['left', 'center', 'right'] as const).map((alignVal) => {
+            const Icon =
+              alignVal === 'left'
+                ? AlignLeft
+                : alignVal === 'center'
+                  ? AlignCenter
+                  : AlignRight;
+            return (
+              <button
+                key={alignVal}
+                type="button"
+                onClick={() => onUpdateElement(el.id, { align: alignVal })}
+                className={`p-1 rounded cursor-pointer ${
+                  el.align === alignVal
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+                title={`Align ${alignVal}`}
+                aria-label={`Output Align ${alignVal}`}
+              >
+                <Icon className="w-3 h-3" />
+              </button>
+            );
+          })}
+        </div>
+
+        <label className="flex items-center gap-1 text-[11px] text-slate-600 cursor-pointer">
           <input
             type="color"
             aria-label="Output Color"
             value={el.color}
             onChange={(e) => onUpdateElement(el.id, { color: e.target.value })}
             className="w-6 h-6 p-0 border border-slate-300 rounded cursor-pointer"
+            title={`Color ${el.color.toUpperCase()}`}
           />
         </label>
       </div>
@@ -733,7 +787,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
               <div className="space-y-2.5 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                    Questionnaire Prompt
+                    Field Label / Prompt
                   </label>
                   <input
                     type="text"
@@ -753,6 +807,32 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                       )
                     }
                     placeholder="e.g. Client Full Name"
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Field Description (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={selectedElement.description || ''}
+                    onChange={(e) =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { description: e.target.value },
+                        false
+                      )
+                    }
+                    onBlur={() =>
+                      onUpdateElement(
+                        selectedElement.id,
+                        { description: selectedElement.description || '' },
+                        true
+                      )
+                    }
+                    placeholder="Shown on template worksheet if provided"
                     className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
@@ -796,10 +876,135 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                           false
                         )
                       }
+                      onBlur={() =>
+                        onUpdateElement(
+                          selectedElement.id,
+                          { fieldKey: selectedElement.fieldKey },
+                          true
+                        )
+                      }
                       className="w-full px-2 py-1.5 text-xs font-mono-tabular border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
                     />
                   </div>
                 </div>
+
+                {/* Duplicate / Link for Same Value Across Multiple Spots */}
+                {(() => {
+                  const allFormFields = elements.filter(
+                    (el): el is FormFieldElement => el.type === 'formField'
+                  );
+                  const sameKeyPeers = allFormFields.filter(
+                    (f) => f.fieldKey === selectedElement.fieldKey
+                  );
+                  const sameKeyCount = sameKeyPeers.length;
+
+                  const otherFieldGroups = new Map<string, FormFieldElement>();
+                  for (const f of allFormFields) {
+                    if (
+                      f.fieldKey !== selectedElement.fieldKey &&
+                      !otherFieldGroups.has(f.fieldKey)
+                    ) {
+                      otherFieldGroups.set(f.fieldKey, f);
+                    }
+                  }
+                  const linkableTargets = Array.from(otherFieldGroups.values());
+
+                  return (
+                    <div className="p-2.5 rounded-lg border border-blue-200/80 bg-blue-50/50 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-slate-800 flex items-center gap-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                          <span>Repeat Value Across Form</span>
+                        </span>
+                        {sameKeyCount > 1 && (
+                          <span className="text-[10px] font-mono-tabular font-semibold text-blue-700">
+                            {sameKeyCount} linked spots
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onDuplicateElement(selectedElement.id)}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 text-[11px] font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer"
+                          title="Create another box sharing this exact same value (Ctrl+D) — format it independently"
+                        >
+                          <Copy className="w-3 h-3" />
+                          <span>Duplicate (Same Value)</span>
+                        </button>
+
+                        {sameKeyCount > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onLinkFormField(selectedElement.id, null)}
+                            className="inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                            title="Give this box its own independent Field Key"
+                          >
+                            <Unlink2 className="w-3 h-3" />
+                            <span>Unlink</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {sameKeyCount > 1 && (
+                        <div className="space-y-1 pt-0.5">
+                          <div className="text-[10px] text-slate-500">
+                            Click any spot to style font, size, bold or italic separately:
+                          </div>
+                          <div className="space-y-1 max-h-24 overflow-y-auto">
+                            {sameKeyPeers.map((spot, spotIdx) => {
+                              const isActiveSpot = spot.id === selectedElement.id;
+                              return (
+                                <button
+                                  key={spot.id}
+                                  type="button"
+                                  onClick={() => onSelectElement(spot.id)}
+                                  className={`w-full px-2 py-1 rounded text-left text-[10px] flex items-center justify-between gap-1.5 border transition-colors cursor-pointer ${
+                                    isActiveSpot
+                                      ? 'bg-white border-blue-500 text-blue-900 font-semibold shadow-2xs'
+                                      : 'bg-white/70 border-slate-200 text-slate-600 hover:bg-white hover:text-slate-900'
+                                  }`}
+                                >
+                                  <span className="truncate">
+                                    Spot {spotIdx + 1} · P{spot.pageIndex + 1}
+                                  </span>
+                                  <span className="font-mono-tabular shrink-0">
+                                    {formatFontFamilyName(spot.fontFamily).split(' ')[0]} · {formatCompactStyle(spot)}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {linkableTargets.length > 0 && (
+                        <div>
+                          <label className="block text-[10px] text-slate-500 mb-1">
+                            Or link this box to match an existing field&apos;s value:
+                          </label>
+                          <select
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                onLinkFormField(selectedElement.id, e.target.value);
+                              }
+                            }}
+                            className="w-full px-2 py-1 text-[11px] bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-600"
+                          >
+                            <option value="">Link to another field...</option>
+                            {linkableTargets.map((target) => (
+                              <option key={target.id} value={target.fieldKey}>
+                                {(target.questionLabel || target.name || target.fieldKey)} ({target.fieldKey})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -840,7 +1045,7 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 </div>
 
                 <label className="flex items-center justify-between text-xs text-slate-700 cursor-pointer pt-1">
-                  <span>Show Box Outline in Export</span>
+                  <span>Show Box Outline if Empty</span>
                   <input
                     type="checkbox"
                     checked={selectedElement.showBoxBorder}
@@ -872,7 +1077,12 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   (formValues[selectedElement.fieldKey] ??
                     selectedElement.defaultValue) ||
                     selectedElement.placeholder ||
-                    'Sample Output Text'
+                    'Sample Output Text',
+                  elements.filter(
+                    (el) =>
+                      el.type === 'formField' &&
+                      el.fieldKey === selectedElement.fieldKey
+                  ).length > 1
                 )}
               </div>
             )}

@@ -60,6 +60,7 @@ export interface FormFieldElement extends BaseElement, TextStyleProps {
   type: 'formField';
   fieldKey: string;
   questionLabel: string;
+  description?: string;
   placeholder: string;
   defaultValue: string;
   fieldType: FormFieldType;

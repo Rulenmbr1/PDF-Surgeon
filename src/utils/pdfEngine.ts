@@ -7,9 +7,11 @@ import {
   PDFFont,
 } from 'pdf-lib';
 import type {
+  ActiveTextStyle,
   DetectedFontStyle,
   FontFamilyId,
   FormFieldElement,
+  FormFieldType,
   PageElement,
   RenderedPageData,
   TextAlign,
@@ -822,7 +824,7 @@ export async function exportEditedPdf(
       const font = await getFont(el.fontFamily, el.bold, el.italic);
       const color = hexToRgbValues(el.color);
       const paddingX = 4;
-      const paddingY = 3;
+      const paddingY = Math.max(0.5, Math.min(3, (el.height - el.fontSize * 0.9) / 2));
       const maxWidth = Math.max(12, el.width - paddingX * 2);
       const lines = wrapTextLines(el.text, font, el.fontSize, maxWidth);
       const lineHeight = el.fontSize * 1.25;
@@ -830,7 +832,7 @@ export async function exportEditedPdf(
       lines.forEach((line, idx) => {
         const baselineY =
           pageHeight - el.y - paddingY - el.fontSize * 0.85 - idx * lineHeight;
-        if (baselineY < pageHeight - el.y - el.height - el.fontSize * 0.3) return;
+        if (baselineY < pageHeight - el.y - el.height - el.fontSize * 0.35) return;
         const lineWidth = font.widthOfTextAtSize(line, el.fontSize);
         let drawX = el.x + paddingX;
         if (el.align === 'center') {
@@ -854,7 +856,14 @@ export async function exportEditedPdf(
           ? formValues[ff.fieldKey]
           : ff.defaultValue;
 
-      if (ff.showBoxBorder) {
+      const hasReplacementValue =
+        ff.fieldType === 'checkbox'
+          ? val === 'true' || val === 'yes' || val === '1' || val === 'checked'
+          : Boolean(val && val.trim().length > 0);
+
+      // Only draw an optional box outline if the field has not been replaced with a value,
+      // ensuring zero visual evidence of a form field on the final exported document.
+      if (ff.showBoxBorder && !hasReplacementValue) {
         page.drawRectangle({
           x: ff.x,
           y: pageHeight - ff.y - ff.height,
@@ -888,7 +897,7 @@ export async function exportEditedPdf(
         const font = await getFont(ff.fontFamily, ff.bold, ff.italic);
         const color = hexToRgbValues(ff.color);
         const paddingX = 4;
-        const paddingY = 3;
+        const paddingY = Math.max(0.5, Math.min(3, (ff.height - ff.fontSize * 0.9) / 2));
         const maxWidth = Math.max(12, ff.width - paddingX * 2);
         const lines = wrapTextLines(val, font, ff.fontSize, maxWidth);
         const lineHeight = ff.fontSize * 1.25;
@@ -896,7 +905,7 @@ export async function exportEditedPdf(
         lines.forEach((line, idx) => {
           const baselineY =
             pageHeight - ff.y - paddingY - ff.fontSize * 0.85 - idx * lineHeight;
-          if (baselineY < pageHeight - ff.y - ff.height - ff.fontSize * 0.3) return;
+          if (baselineY < pageHeight - ff.y - ff.height - ff.fontSize * 0.35) return;
           const lineWidth = font.widthOfTextAtSize(line, ff.fontSize);
           let drawX = ff.x + paddingX;
           if (ff.align === 'center') {
@@ -943,4 +952,85 @@ export function getCssFontFamily(family: FontFamilyId): string {
 
 export function alignToCss(align: TextAlign): 'left' | 'center' | 'right' {
   return align;
+}
+
+export function matchTextStyleUnderRect(
+  page: RenderedPageData | undefined,
+  rect: { x: number; y: number; width: number; height: number },
+  fallback: ActiveTextStyle
+): ActiveTextStyle & { fieldType: FormFieldType; matchedText?: string } {
+  const spans = page?.textSpans || [];
+  let bestSpan: TextSpanInfo | null = null;
+  let bestOverlapArea = 0;
+
+  for (const span of spans) {
+    const ix = Math.max(
+      0,
+      Math.min(rect.x + rect.width, span.x + span.width) - Math.max(rect.x, span.x)
+    );
+    const iy = Math.max(
+      0,
+      Math.min(rect.y + rect.height, span.y + span.height) - Math.max(rect.y, span.y)
+    );
+    const area = ix * iy;
+    if (area > bestOverlapArea) {
+      bestOverlapArea = area;
+      bestSpan = span;
+    }
+  }
+
+  // Fallback to nearest span within 18pt if user dragged slightly offset from text
+  if (!bestSpan && spans.length > 0) {
+    const rCx = rect.x + rect.width / 2;
+    const rCy = rect.y + rect.height / 2;
+    let bestDist = Infinity;
+    for (const span of spans) {
+      const dx = Math.max(rect.x - (span.x + span.width), span.x - (rect.x + rect.width), 0);
+      const dy = Math.max(rect.y - (span.y + span.height), span.y - (rect.y + rect.height), 0);
+      const edgeDist = Math.hypot(dx, dy);
+      if (edgeDist <= 18) {
+        const sCx = span.x + span.width / 2;
+        const sCy = span.y + span.height / 2;
+        const dist = edgeDist * 100 + Math.hypot(rCx - sCx, rCy - sCy);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSpan = span;
+        }
+      }
+    }
+  }
+
+  const fontFamily = bestSpan ? bestSpan.fontFamily : fallback.fontFamily;
+  const fontSize = bestSpan ? bestSpan.fontSize : fallback.fontSize;
+  const bold = bestSpan ? bestSpan.bold : fallback.bold;
+  const italic = bestSpan ? bestSpan.italic : fallback.italic;
+  const color = bestSpan ? bestSpan.color : fallback.color;
+
+  // Infer alignment if span sits clearly centered or right-aligned inside the box
+  let align: TextAlign = fallback.align;
+  if (bestSpan && rect.width > bestSpan.width + 12) {
+    const leftGap = bestSpan.x - rect.x;
+    const rightGap = rect.x + rect.width - (bestSpan.x + bestSpan.width);
+    if (leftGap > 8 && rightGap <= Math.max(8, leftGap * 0.45)) {
+      align = 'right';
+    } else if (leftGap > 8 && rightGap > 8 && Math.abs(leftGap - rightGap) <= 10) {
+      align = 'center';
+    } else {
+      align = 'left';
+    }
+  }
+
+  const fieldType: FormFieldType =
+    rect.height > Math.max(40, fontSize * 2.6) ? 'multiline' : 'text';
+
+  return {
+    fontFamily,
+    fontSize,
+    bold,
+    italic,
+    color,
+    align,
+    fieldType,
+    matchedText: bestSpan?.text?.trim(),
+  };
 }

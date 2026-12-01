@@ -4,6 +4,7 @@ import {
   FilePlus2,
   FileText,
   FolderOpen,
+  Globe,
   Layers,
   Pipette,
   Upload,
@@ -17,6 +18,7 @@ interface WelcomeScreenProps {
   onCreateBlankPdf: (preset: 'letter' | 'a4') => void;
   onLoadSampleDocument: () => void;
   onOpenTemplatesModal: () => void;
+  onOpenWebSearch: () => void;
   onLoadTemplate: (tpl: DocumentTemplate, openQuestionnaire: boolean) => void;
 }
 
@@ -27,6 +29,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onCreateBlankPdf,
   onLoadSampleDocument,
   onOpenTemplatesModal,
+  onOpenWebSearch,
   onLoadTemplate,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
@@ -103,6 +106,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             >
               <FilePlus2 className="w-4 h-4" />
               <span>New Blank A4</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenWebSearch}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
+            >
+              <Globe className="w-4 h-4 text-blue-600" />
+              <span>Find Online PDF</span>
             </button>
           </div>
         </div>
@@ -183,7 +195,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                         onClick={() => onLoadTemplate(tpl, tpl.fieldCount > 0)}
                         className="px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md shrink-0 cursor-pointer"
                       >
-                        {tpl.fieldCount > 0 ? 'Fill Form' : 'Open'}
+                        {tpl.fieldCount > 0 ? 'Open Worksheet' : 'Open'}
                       </button>
                     </div>
                   ))}

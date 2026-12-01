@@ -9,7 +9,11 @@ import {
   X,
 } from 'lucide-react';
 import type { DocumentTemplate } from '../types/editor';
-import { saveTextFileToOutput } from '../utils/storage';
+import {
+  isDesktopExecutable,
+  openTemplatesDirectory,
+  saveTextFileToOutput,
+} from '../utils/storage';
 
 interface TemplatesModalProps {
   isOpen: boolean;
@@ -76,13 +80,15 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
               Offline Template Library
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Templates store your PDF, layers, and questionnaire fields locally in this device or as portable files.
+              {isDesktopExecutable()
+                ? 'Templates are saved inside the Templates folder in the app root directory.'
+                : 'Templates store your PDF, layers, and worksheet fields locally on this device.'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
             aria-label="Close templates"
           >
             <X className="w-4 h-4" />
@@ -137,18 +143,35 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-md transition-colors cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  <span>{isSaving ? 'Saving...' : 'Save to Offline Library'}</span>
+                  <span>
+                    {isSaving
+                      ? 'Saving...'
+                      : isDesktopExecutable()
+                        ? 'Save to Templates Folder'
+                        : 'Save to Offline Library'}
+                  </span>
                 </button>
               </div>
             </form>
           )}
 
-          {/* Import Portable Template File */}
-          <div className="flex items-center justify-between gap-4">
+          {/* Import / Folder Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-xs font-semibold text-slate-900">
               Saved Templates ({templates.length})
             </h3>
-            <div>
+            <div className="flex items-center gap-2">
+              {isDesktopExecutable() && (
+                <button
+                  type="button"
+                  onClick={() => openTemplatesDirectory()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors cursor-pointer"
+                  title="Open Templates folder in File Explorer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Open Templates Folder</span>
+                </button>
+              )}
               <input
                 ref={importInputRef}
                 type="file"
@@ -173,7 +196,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
 
           {templates.length === 0 ? (
             <div className="py-10 text-center border border-dashed border-slate-200 rounded-lg text-xs text-slate-500">
-              No saved templates yet. Add Form Fields to any PDF and save it here for instant questionnaire auto-fill.
+              No saved templates yet. Open a local PDF and choose Template Mode, or add Form Fields and save here for instant worksheet fill-in.
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -190,7 +213,7 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                       <span className="font-mono-tabular">{tpl.pageCount} pages</span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono-tabular">
-                        {tpl.fieldCount} questionnaire fields
+                        {tpl.fieldCount} form fields
                       </span>
                       {tpl.description && (
                         <>
@@ -207,10 +230,10 @@ export const TemplatesModal: React.FC<TemplatesModalProps> = ({
                         type="button"
                         onClick={() => onLoadTemplate(tpl, true)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors cursor-pointer"
-                        title="Open template and immediately launch questionnaire"
+                        title="Open template and launch the blank input worksheet"
                       >
                         <ClipboardList className="w-3.5 h-3.5" />
-                        <span>Fill Questionnaire</span>
+                        <span>Open Worksheet</span>
                       </button>
                     )}
 

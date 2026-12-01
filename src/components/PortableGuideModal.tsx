@@ -92,7 +92,6 @@ export const PortableGuideModal: React.FC<PortableGuideModalProps> = ({
                 </p>
                 <pre className="p-3 rounded-lg bg-slate-900 text-slate-100 font-mono-tabular text-[11px] overflow-x-auto">
 {`npm install
-npm install -D electron electron-builder
 npm run pack:exe`}
                 </pre>
                 <p className="text-[11px] text-slate-500">

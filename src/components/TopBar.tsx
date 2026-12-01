@@ -3,6 +3,7 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  Globe,
   HelpCircle,
   Laptop,
   LayoutTemplate,
@@ -25,6 +26,7 @@ interface TopBarProps {
   onOpenFileClick: () => void;
   onNewBlank: () => void;
   onOpenTemplates: () => void;
+  onOpenWebSearch: () => void;
   onUndo: () => void;
   onRedo: () => void;
   onZoomChange: (nextZoom: number) => void;
@@ -48,6 +50,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenFileClick,
   onNewBlank,
   onOpenTemplates,
+  onOpenWebSearch,
   onUndo,
   onRedo,
   onZoomChange,
@@ -67,9 +70,9 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="flex items-center gap-2.5 text-left group whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded-md px-1 py-1"
         >
           <img
-            src="./icon.svg"
+            src="./assets/aistudio/Designer__1__3b179804.png"
             alt="PDF Surgeon"
-            className="w-7 h-7 rounded-md shrink-0"
+            className="w-8 h-8 object-contain rounded-md shrink-0"
           />
           <span className="text-[15px] font-bold tracking-tight text-slate-900 group-hover:text-blue-600 transition-colors">
             PDF Surgeon
@@ -114,11 +117,21 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           onClick={onOpenTemplates}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           title="Manage & open offline templates"
         >
           <LayoutTemplate className="w-3.5 h-3.5" />
           <span>Templates</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenWebSearch}
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          title="Search public web archives for .pdf files by filename (requires internet)"
+        >
+          <Globe className="w-3.5 h-3.5" />
+          <span>Find PDF</span>
         </button>
 
         {hasDocument && (

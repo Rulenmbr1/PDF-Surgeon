@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Download, X } from 'lucide-react';
+import { CheckCircle2, Download, Eraser, X } from 'lucide-react';
 import type { FormFieldElement, PageElement } from '../types/editor';
 
 interface QuestionnaireModalProps {
@@ -18,7 +18,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
   onApplyAnswers,
 }) => {
   // Deduplicate form fields by fieldKey, sorted by pageIndex then Y coordinate
-  const uniqueFields = useMemo(() => {
+  const { uniqueFields, fieldGroupMeta } = useMemo(() => {
     const raw = elements
       .filter((el): el is FormFieldElement => el.type === 'formField')
       .sort((a, b) =>
@@ -26,13 +26,36 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
       );
     const seen = new Set<string>();
     const list: FormFieldElement[] = [];
+    const meta = new Map<
+      string,
+      { count: number; pages: number[]; styles: string[] }
+    >();
+
+    const formatSpotStyle = (f: FormFieldElement) => {
+      const parts = [`${f.fontSize}pt`];
+      if (f.bold) parts.push('Bold');
+      if (f.italic) parts.push('Italic');
+      return parts.join(' ');
+    };
+
     for (const f of raw) {
+      const entry = meta.get(f.fieldKey) || { count: 0, pages: [], styles: [] };
+      entry.count += 1;
+      if (!entry.pages.includes(f.pageIndex + 1)) {
+        entry.pages.push(f.pageIndex + 1);
+      }
+      const styleLabel = formatSpotStyle(f);
+      if (!entry.styles.includes(styleLabel)) {
+        entry.styles.push(styleLabel);
+      }
+      meta.set(f.fieldKey, entry);
+
       if (!seen.has(f.fieldKey)) {
         seen.add(f.fieldKey);
         list.push(f);
       }
     }
-    return list;
+    return { uniqueFields: list, fieldGroupMeta: meta };
   }, [elements]);
 
   const [draft, setDraft] = useState<Record<string, string>>({});
@@ -54,6 +77,14 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
     return val.trim().length > 0;
   }).length;
 
+  const handleClearAll = () => {
+    const cleared: Record<string, string> = {};
+    for (const f of uniqueFields) {
+      cleared[f.fieldKey] = '';
+    }
+    setDraft(cleared);
+  };
+
   const handleSubmit = (e: React.FormEvent, alsoExport: boolean) => {
     e.preventDefault();
     onApplyAnswers(draft, alsoExport);
@@ -65,17 +96,17 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900">
-              Template Questionnaire
+              Template Worksheet
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Answer the prompts below to populate all matching fields in the PDF automatically.
+              Enter each field’s new value in the blank input boxes below to populate the document.
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md"
-            aria-label="Close questionnaire"
+            className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-md cursor-pointer"
+            aria-label="Close worksheet"
           >
             <X className="w-4 h-4" />
           </button>
@@ -87,30 +118,54 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
         >
           {uniqueFields.length === 0 ? (
             <div className="py-10 text-center text-sm text-slate-500">
-              No Form Fields exist in this document yet. Use the Form Field tool in the toolbar to create template questions.
+              No Form Fields exist in this document yet. Use Whiteout in Template Mode or the Form Field tool to create fields.
             </div>
           ) : (
             uniqueFields.map((field, index) => {
               const val = draft[field.fieldKey] ?? '';
+              const label =
+                (field.questionLabel || '').trim() ||
+                field.name ||
+                field.fieldKey;
+              const desc = (field.description || '').trim();
+              const meta = fieldGroupMeta.get(field.fieldKey);
+              const spotCount = meta?.count || 1;
+              const pageText =
+                meta && meta.pages.length > 1
+                  ? `Pages ${meta.pages.join(', ')}`
+                  : `Page ${field.pageIndex + 1}`;
+
               return (
                 <div
                   key={field.id}
                   className="p-3.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-2"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <label
-                      htmlFor={`q-${field.fieldKey}`}
-                      className="text-xs font-semibold text-slate-900"
-                    >
-                      {index + 1}. {field.questionLabel || field.fieldKey}
-                      {field.required && (
-                        <span className="text-red-600 ml-1" title="Required">
-                          *
-                        </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor={`q-${field.fieldKey}`}
+                        className="text-xs font-semibold text-slate-900 block"
+                      >
+                        {index + 1}. {label}
+                        {field.required && (
+                          <span className="text-red-600 ml-1" title="Required">
+                            *
+                          </span>
+                        )}
+                      </label>
+                      {desc && (
+                        <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                          {desc}
+                        </p>
                       )}
-                    </label>
-                    <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0">
-                      Page {field.pageIndex + 1} · {field.fontSize}pt
+                    </div>
+                    <span className="text-[11px] font-mono-tabular text-slate-400 shrink-0 text-right">
+                      {spotCount > 1 ? `${spotCount} spots · ` : ''}
+                      {pageText} ·{' '}
+                      {meta && meta.styles.length > 1
+                        ? meta.styles.slice(0, 3).join(', ') +
+                          (meta.styles.length > 3 ? '…' : '')
+                        : meta?.styles[0] || `${field.fontSize}pt`}
                     </span>
                   </div>
 
@@ -136,7 +191,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
                       rows={3}
                       value={val}
                       required={field.required}
-                      placeholder={field.placeholder || 'Enter response...'}
+                      placeholder={field.placeholder || 'Enter new value...'}
                       onChange={(e) =>
                         setDraft((prev) => ({
                           ...prev,
@@ -151,7 +206,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
                       type={field.fieldType === 'date' ? 'date' : 'text'}
                       value={val}
                       required={field.required}
-                      placeholder={field.placeholder || 'Enter response...'}
+                      placeholder={field.placeholder || 'Enter new value...'}
                       onChange={(e) =>
                         setDraft((prev) => ({
                           ...prev,
@@ -166,10 +221,22 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
             })
           )}
 
-          <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-3">
-            <span className="text-xs font-mono-tabular text-slate-500">
-              {filledCount} of {uniqueFields.length} answered
-            </span>
+          <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="text-xs font-mono-tabular text-slate-500">
+                {filledCount} of {uniqueFields.length} filled
+              </span>
+              {uniqueFields.length > 0 && filledCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 cursor-pointer"
+                >
+                  <Eraser className="w-3 h-3" />
+                  <span>Clear All</span>
+                </button>
+              )}
+            </div>
 
             <div className="flex items-center gap-2">
               <button

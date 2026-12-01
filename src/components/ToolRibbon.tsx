@@ -36,6 +36,8 @@ interface ToolRibbonProps {
   onPaste: () => void;
   onOpenQuestionnaire: () => void;
   onSaveAsTemplate: () => void;
+  templateCreationMode: boolean;
+  onToggleTemplateMode: () => void;
 }
 
 const FONT_SIZE_PRESETS = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48];
@@ -54,6 +56,8 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
   onPaste,
   onOpenQuestionnaire,
   onSaveAsTemplate,
+  templateCreationMode,
+  onToggleTemplateMode,
 }) => {
   const toolBtnClass = (tool: EditorTool) =>
     `inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
@@ -289,9 +293,22 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
 
         <button
           type="button"
+          onClick={onToggleTemplateMode}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            templateCreationMode
+              ? 'bg-blue-600 text-white border-blue-600'
+              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+          }`}
+          title="Toggle Template Creation Mode (Whiteout auto-creates matched Form Fields)"
+        >
+          <span>{templateCreationMode ? 'Template Mode: ON' : 'Template Mode'}</span>
+        </button>
+
+        <button
+          type="button"
           onClick={onSaveAsTemplate}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0"
-          title="Save current layout & form fields as a reusable offline template"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          title="Save current layout & form fields into Templates folder"
         >
           <span>Save Template</span>
         </button>
@@ -301,10 +318,10 @@ export const ToolRibbon: React.FC<ToolRibbonProps> = ({
             type="button"
             onClick={onOpenQuestionnaire}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-blue-700 bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            title="Auto-fill form fields using guided questionnaire"
+            title="Open worksheet with blank input boxes to fill form fields"
           >
             <ClipboardList className="w-3.5 h-3.5" />
-            <span>Fill Questionnaire ({formFieldCount})</span>
+            <span>Worksheet ({formFieldCount})</span>
           </button>
         )}
       </div>

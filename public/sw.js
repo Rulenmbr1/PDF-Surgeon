@@ -3,7 +3,7 @@ const CACHE_NAME = 'pdf-surgeon-offline-v1';
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/icon.svg', '/manifest.webmanifest']).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/icon-192.png', '/icon-512.png', '/assets/aistudio/Designer__1__3b179804.png', '/manifest.webmanifest']).catch(() => {}))
   );
 });
 

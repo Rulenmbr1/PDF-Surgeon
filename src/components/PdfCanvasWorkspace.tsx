@@ -115,7 +115,15 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
   onConvertMarqueeToText,
 }) => {
   const pageContainerRef = useRef<HTMLDivElement>(null);
-  const [interaction, setInteraction] = useState<InteractionState>({ mode: 'none' });
+  const interactionRef = useRef<InteractionState>({ mode: 'none' });
+  const [activeMode, setActiveMode] = useState<InteractionState['mode']>('none');
+  const [creatingBox, setCreatingBox] = useState<{
+    tool: 'whiteout' | 'text' | 'formField' | 'cutout';
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [hoveredSpan, setHoveredSpan] = useState<TextSpanInfo | null>(null);
   const [activeGuides, setActiveGuides] = useState<{
@@ -124,6 +132,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
   }>({ vertical: [], horizontal: [] });
 
   const pageElements = elements.filter((el) => el.pageIndex === page.pageIndex);
+  const selectedElement = pageElements.find((el) => el.id === selectedId) || null;
 
   const snap = (val: number) =>
     snapToGrid ? Math.round(val / 4) * 4 : val;
@@ -270,42 +279,99 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
     };
   };
 
+  const latestRef = useRef({
+    page,
+    pageElements,
+    zoom,
+    snapToGrid,
+    showAlignmentGuides,
+    snapToGuides,
+    onCreateElement,
+    onPreviewUpdateElement,
+    onCommitHistorySnapshot,
+    onMarqueeChange,
+    evaluateAlignment,
+  });
+  latestRef.current = {
+    page,
+    pageElements,
+    zoom,
+    snapToGrid,
+    showAlignmentGuides,
+    snapToGuides,
+    onCreateElement,
+    onPreviewUpdateElement,
+    onCommitHistorySnapshot,
+    onMarqueeChange,
+    evaluateAlignment,
+  };
+
   useEffect(() => {
-    if (interaction.mode === 'none') return;
+    if (activeMode === 'none') return;
+
+    const getPt = (clientX: number, clientY: number) => {
+      const rect = pageContainerRef.current?.getBoundingClientRect();
+      const { page: curPage, zoom: curZoom } = latestRef.current;
+      if (!rect) return { x: 0, y: 0 };
+      return {
+        x: Math.max(0, Math.min(curPage.widthPt, (clientX - rect.left) / curZoom)),
+        y: Math.max(0, Math.min(curPage.heightPt, (clientY - rect.top) / curZoom)),
+      };
+    };
+
+    const snapVal = (val: number) =>
+      latestRef.current.snapToGrid ? Math.round(val / 4) * 4 : val;
 
     const handlePointerMove = (e: PointerEvent) => {
-      const pt = getPointerPt(e.clientX, e.clientY);
+      const cur = interactionRef.current;
+      if (cur.mode === 'none') return;
 
-      if (interaction.mode === 'creating') {
-        setInteraction((prev) =>
-          prev.mode === 'creating'
-            ? { ...prev, curX: pt.x, curY: pt.y }
-            : prev
-        );
-      } else if (interaction.mode === 'moving') {
-        const dx = pt.x - interaction.startPointerX;
-        const dy = pt.y - interaction.startPointerY;
-        const moved = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
-        const maxX = Math.max(0, page.widthPt - interaction.origW);
-        const maxY = Math.max(0, page.heightPt - interaction.origH);
-        let nextX = Math.max(0, Math.min(maxX, snap(interaction.origX + dx)));
-        let nextY = Math.max(0, Math.min(maxY, snap(interaction.origY + dy)));
+      const {
+        page: curPage,
+        showAlignmentGuides: showGuides,
+        snapToGuides: doSnapGuides,
+        onPreviewUpdateElement: previewUpdate,
+        evaluateAlignment: evalAlign,
+      } = latestRef.current;
 
-        if (showAlignmentGuides || snapToGuides) {
-          const guides = evaluateAlignment(
+      const pt = getPt(e.clientX, e.clientY);
+
+      if (cur.mode === 'creating') {
+        cur.curX = pt.x;
+        cur.curY = pt.y;
+        setCreatingBox({
+          tool: cur.tool,
+          startX: cur.startX,
+          startY: cur.startY,
+          curX: pt.x,
+          curY: pt.y,
+        });
+      } else if (cur.mode === 'moving') {
+        const dx = pt.x - cur.startPointerX;
+        const dy = pt.y - cur.startPointerY;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+          cur.moved = true;
+        }
+        const maxX = Math.max(0, curPage.widthPt - cur.origW);
+        const maxY = Math.max(0, curPage.heightPt - cur.origH);
+        let nextX = Math.max(0, Math.min(maxX, snapVal(cur.origX + dx)));
+        let nextY = Math.max(0, Math.min(maxY, snapVal(cur.origY + dy)));
+
+        if (showGuides || doSnapGuides) {
+          const guides = evalAlign(
             {
               x: nextX,
               y: nextY,
-              width: interaction.origW,
-              height: interaction.origH,
+              width: cur.origW,
+              height: cur.origH,
             },
-            interaction.id
+            cur.id
           );
-          if (snapToGuides) {
+          if (doSnapGuides) {
             nextX = Math.max(0, Math.min(maxX, guides.snappedX));
             nextY = Math.max(0, Math.min(maxY, guides.snappedY));
           }
-          if (showAlignmentGuides) {
+          if (showGuides) {
             setActiveGuides({
               vertical: guides.vertical,
               horizontal: guides.horizontal,
@@ -317,145 +383,154 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
           setActiveGuides({ vertical: [], horizontal: [] });
         }
 
-        onPreviewUpdateElement(interaction.id, { x: nextX, y: nextY });
-        if (moved && !interaction.moved) {
-          setInteraction((prev) =>
-            prev.mode === 'moving' ? { ...prev, moved: true } : prev
+        previewUpdate(cur.id, { x: nextX, y: nextY });
+      } else if (cur.mode === 'resizing') {
+        const dx = pt.x - cur.startPointerX;
+        const dy = pt.y - cur.startPointerY;
+        if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+          cur.resized = true;
+        }
+        const minSize = cur.elType === 'whiteout' ? 2 : 8;
+
+        let newX = cur.origX;
+        let newY = cur.origY;
+        let newW = cur.origW;
+        let newH = cur.origH;
+
+        const h = cur.handle;
+        const rightEdge = cur.origX + cur.origW;
+        const bottomEdge = cur.origY + cur.origH;
+
+        if (h.includes('e')) {
+          newW = Math.min(
+            curPage.widthPt - cur.origX,
+            Math.max(minSize, snapVal(cur.origW + dx))
           );
         }
-      } else if (interaction.mode === 'resizing') {
-        const dx = pt.x - interaction.startPointerX;
-        const dy = pt.y - interaction.startPointerY;
-        const minSize = interaction.elType === 'whiteout' ? 2 : 8;
-
-        let newX = interaction.origX;
-        let newY = interaction.origY;
-        let newW = interaction.origW;
-        let newH = interaction.origH;
-
-        const h = interaction.handle;
-        if (h.includes('e')) {
-          newW = Math.max(minSize, snap(interaction.origW + dx));
+        if (h.includes('w')) {
+          const proposedX = snapVal(cur.origX + dx);
+          newX = Math.max(0, Math.min(rightEdge - minSize, proposedX));
+          newW = rightEdge - newX;
         }
         if (h.includes('s')) {
-          newH = Math.max(minSize, snap(interaction.origH + dy));
-        }
-        if (h.includes('w')) {
-          const proposedW = Math.max(minSize, snap(interaction.origW - dx));
-          newX = interaction.origX + (interaction.origW - proposedW);
-          newW = proposedW;
+          newH = Math.min(
+            curPage.heightPt - cur.origY,
+            Math.max(minSize, snapVal(cur.origH + dy))
+          );
         }
         if (h.includes('n')) {
-          const proposedH = Math.max(minSize, snap(interaction.origH - dy));
-          newY = interaction.origY + (interaction.origH - proposedH);
-          newH = proposedH;
+          const proposedY = snapVal(cur.origY + dy);
+          newY = Math.max(0, Math.min(bottomEdge - minSize, proposedY));
+          newH = bottomEdge - newY;
         }
 
-        if (interaction.lockAspect && h.length === 2) {
-          newH = Math.max(minSize, newW / interaction.aspectRatio);
+        if (cur.lockAspect && h.length === 2) {
+          const targetH = Math.max(minSize, newW / cur.aspectRatio);
           if (h.includes('n')) {
-            newY = interaction.origY + (interaction.origH - newH);
+            const clampedH = Math.min(bottomEdge, targetH);
+            newH = clampedH;
+            newY = bottomEdge - clampedH;
+            newW = clampedH * cur.aspectRatio;
+            if (h.includes('w')) {
+              newX = Math.max(0, rightEdge - newW);
+            }
+          } else {
+            const maxH = curPage.heightPt - newY;
+            newH = Math.min(maxH, targetH);
+            newW = newH * cur.aspectRatio;
+            if (h.includes('w')) {
+              newX = Math.max(0, rightEdge - newW);
+            }
           }
         }
 
-        newX = Math.max(0, newX);
-        newY = Math.max(0, newY);
-        newW = Math.min(page.widthPt - newX, newW);
-        newH = Math.min(page.heightPt - newY, newH);
-
-        onPreviewUpdateElement(interaction.id, {
+        previewUpdate(cur.id, {
           x: newX,
           y: newY,
           width: newW,
           height: newH,
         });
-        if (!interaction.resized) {
-          setInteraction((prev) =>
-            prev.mode === 'resizing' ? { ...prev, resized: true } : prev
-          );
-        }
       }
     };
 
-    const handlePointerUp = () => {
-      if (interaction.mode === 'creating') {
-        const x = snap(Math.min(interaction.startX, interaction.curX));
-        const y = snap(Math.min(interaction.startY, interaction.curY));
-        const w = Math.abs(interaction.curX - interaction.startX);
-        const h = Math.abs(interaction.curY - interaction.startY);
+    const finishInteraction = () => {
+      const cur = interactionRef.current;
+      const {
+        page: curPage,
+        onCreateElement: createEl,
+        onCommitHistorySnapshot: commitSnap,
+        onMarqueeChange: marqueeChange,
+      } = latestRef.current;
 
-        if (interaction.tool === 'cutout') {
+      if (cur.mode === 'creating') {
+        const x = snapVal(Math.min(cur.startX, cur.curX));
+        const y = snapVal(Math.min(cur.startY, cur.curY));
+        const w = Math.abs(cur.curX - cur.startX);
+        const h = Math.abs(cur.curY - cur.startY);
+
+        if (cur.tool === 'cutout') {
           if (w >= 8 && h >= 8) {
-            onMarqueeChange({
+            marqueeChange({
               x,
               y,
-              width: Math.max(10, snap(w)),
-              height: Math.max(10, snap(h)),
+              width: Math.max(10, snapVal(w)),
+              height: Math.max(10, snapVal(h)),
             });
           } else {
-            onMarqueeChange(null);
+            marqueeChange(null);
           }
-        } else if (
-          interaction.tool === 'whiteout' &&
-          w < 4 &&
-          h < 4
-        ) {
+        } else if (cur.tool === 'whiteout' && w < 4 && h < 4) {
           const defW = 90;
           const defH = 14;
-          onCreateElement('whiteout', {
-            x: Math.min(page.widthPt - defW, Math.max(0, snap(interaction.startX))),
-            y: Math.min(page.heightPt - defH, Math.max(0, snap(interaction.startY))),
+          createEl('whiteout', {
+            x: Math.min(curPage.widthPt - defW, Math.max(0, snapVal(cur.startX))),
+            y: Math.min(curPage.heightPt - defH, Math.max(0, snapVal(cur.startY))),
             width: defW,
             height: defH,
           });
-        } else if (
-          interaction.tool !== 'whiteout' &&
-          w < 10 &&
-          h < 10
-        ) {
+        } else if (cur.tool !== 'whiteout' && w < 10 && h < 10) {
           const defW = 180;
-          const defH = interaction.tool === 'text' ? 36 : 24;
-          onCreateElement(interaction.tool, {
-            x: Math.min(page.widthPt - defW, Math.max(0, snap(interaction.startX))),
-            y: Math.min(page.heightPt - defH, Math.max(0, snap(interaction.startY))),
+          const defH = cur.tool === 'text' ? 36 : 24;
+          createEl(cur.tool, {
+            x: Math.min(curPage.widthPt - defW, Math.max(0, snapVal(cur.startX))),
+            y: Math.min(curPage.heightPt - defH, Math.max(0, snapVal(cur.startY))),
             width: defW,
             height: defH,
           });
         } else {
-          const minW = interaction.tool === 'whiteout' ? 3 : 16;
-          const minH = interaction.tool === 'whiteout' ? 3 : 14;
-          onCreateElement(interaction.tool, {
+          const minW = cur.tool === 'whiteout' ? 3 : 16;
+          const minH = cur.tool === 'whiteout' ? 3 : 14;
+          createEl(cur.tool, {
             x,
             y,
-            width: Math.max(minW, snap(w)),
-            height: Math.max(minH, snap(h)),
+            width: Math.max(minW, snapVal(w)),
+            height: Math.max(minH, snapVal(h)),
           });
         }
       } else if (
-        (interaction.mode === 'moving' && interaction.moved) ||
-        (interaction.mode === 'resizing' && interaction.resized)
+        (cur.mode === 'moving' && cur.moved) ||
+        (cur.mode === 'resizing' && cur.resized)
       ) {
-        onCommitHistorySnapshot();
+        commitSnap();
       }
+
+      interactionRef.current = { mode: 'none' };
+      setCreatingBox(null);
       setActiveGuides({ vertical: [], horizontal: [] });
-      setInteraction({ mode: 'none' });
+      setActiveMode('none');
     };
 
     window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointerup', finishInteraction);
+    window.addEventListener('pointercancel', finishInteraction);
+    window.addEventListener('blur', finishInteraction);
     return () => {
       window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointerup', finishInteraction);
+      window.removeEventListener('pointercancel', finishInteraction);
+      window.removeEventListener('blur', finishInteraction);
     };
-  }, [
-    interaction,
-    zoom,
-    snapToGrid,
-    showAlignmentGuides,
-    snapToGuides,
-    page.widthPt,
-    page.heightPt,
-  ]);
+  }, [activeMode]);
 
   useEffect(() => {
     if (editingTextId && editingTextId !== selectedId) {
@@ -479,14 +554,23 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
         onMarqueeChange(null);
       }
       const pt = getPointerPt(e.clientX, e.clientY);
-      setInteraction({
+      const next: InteractionState = {
         mode: 'creating',
         tool: activeTool,
         startX: pt.x,
         startY: pt.y,
         curX: pt.x,
         curY: pt.y,
+      };
+      interactionRef.current = next;
+      setCreatingBox({
+        tool: activeTool,
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
       });
+      setActiveMode('creating');
       return;
     }
 
@@ -498,10 +582,11 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
     el: PageElement,
     handle: ResizeHandle
   ) => {
+    e.preventDefault();
     e.stopPropagation();
     if (el.locked) return;
     const pt = getPointerPt(e.clientX, e.clientY);
-    setInteraction({
+    interactionRef.current = {
       mode: 'resizing',
       id: el.id,
       elType: el.type,
@@ -515,71 +600,69 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
       lockAspect: el.type === 'image' ? el.lockAspectRatio : false,
       aspectRatio: el.type === 'image' ? el.aspectRatio : el.width / el.height,
       resized: false,
-    });
+    };
+    setActiveMode('resizing');
   };
 
   const renderResizeHandles = (el: PageElement) => {
     if (el.locked) return null;
     const screenW = el.width * zoom;
     const screenH = el.height * zoom;
-    const isTiny = screenW < 28 || screenH < 22;
+    const isNarrow = screenW < 28;
+    const isShort = screenH < 24;
 
     const allHandles: { id: ResizeHandle; cls: string; cursor: string }[] = [
       {
         id: 'nw',
-        cls: isTiny ? '-top-2 -left-2' : '-top-1 -left-1',
+        cls: isNarrow || isShort ? '-top-2.5 -left-2.5' : '-top-1.5 -left-1.5',
         cursor: 'nwse-resize',
       },
       {
         id: 'n',
-        cls: '-top-1 left-1/2 -translate-x-1/2',
+        cls: `${isShort ? '-top-2.5' : '-top-1.5'} left-1/2 -translate-x-1/2`,
         cursor: 'ns-resize',
       },
       {
         id: 'ne',
-        cls: isTiny ? '-top-2 -right-2' : '-top-1 -right-1',
+        cls: isNarrow || isShort ? '-top-2.5 -right-2.5' : '-top-1.5 -right-1.5',
         cursor: 'nesw-resize',
       },
       {
         id: 'e',
-        cls: 'top-1/2 -right-1 -translate-y-1/2',
+        cls: `top-1/2 ${isNarrow ? '-right-2.5' : '-right-1.5'} -translate-y-1/2`,
         cursor: 'ew-resize',
       },
       {
         id: 'se',
-        cls: isTiny ? '-bottom-2 -right-2' : '-bottom-1 -right-1',
+        cls: isNarrow || isShort ? '-bottom-2.5 -right-2.5' : '-bottom-1.5 -right-1.5',
         cursor: 'nwse-resize',
       },
       {
         id: 's',
-        cls: '-bottom-1 left-1/2 -translate-x-1/2',
+        cls: `${isShort ? '-bottom-2.5' : '-bottom-1.5'} left-1/2 -translate-x-1/2`,
         cursor: 'ns-resize',
       },
       {
         id: 'sw',
-        cls: isTiny ? '-bottom-2 -left-2' : '-bottom-1 -left-1',
+        cls: isNarrow || isShort ? '-bottom-2.5 -left-2.5' : '-bottom-1.5 -left-1.5',
         cursor: 'nesw-resize',
       },
       {
         id: 'w',
-        cls: 'top-1/2 -left-1 -translate-y-1/2',
+        cls: `top-1/2 ${isNarrow ? '-left-2.5' : '-left-1.5'} -translate-y-1/2`,
         cursor: 'ew-resize',
       },
     ];
 
-    const visibleHandles = allHandles.filter((h) => {
-      if ((h.id === 'n' || h.id === 's') && screenW < 28) return false;
-      if ((h.id === 'e' || h.id === 'w') && screenH < 22) return false;
-      return true;
-    });
-
-    return visibleHandles.map((h) => (
+    return allHandles.map((h) => (
       <div
         key={h.id}
         onPointerDown={(e) => startResize(e, el, h.id)}
         style={{ cursor: h.cursor }}
-        className={`absolute w-2 h-2 bg-white border-[1.5px] border-blue-600 rounded-[1.5px] z-30 ${h.cls}`}
-      />
+        className={`absolute w-3.5 h-3.5 flex items-center justify-center z-50 pointer-events-auto touch-none ${h.cls}`}
+      >
+        <span className="w-2 h-2 bg-white border-[1.5px] border-blue-600 rounded-[1.5px] shadow-xs pointer-events-none" />
+      </div>
     ));
   };
 
@@ -669,13 +752,14 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                 zIndex: idx + 1,
               }}
               onPointerDown={(e) => {
+                if (e.button !== 0) return;
                 if (activeTool === 'eyedropper' || activeTool === 'cutout') return;
                 e.stopPropagation();
                 onSelectElement(el.id);
 
                 if (el.locked || isEditingThisText) return;
                 const pt = getPointerPt(e.clientX, e.clientY);
-                setInteraction({
+                interactionRef.current = {
                   mode: 'moving',
                   id: el.id,
                   startPointerX: pt.x,
@@ -685,7 +769,8 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                   origW: el.width,
                   origH: el.height,
                   moved: false,
-                });
+                };
+                setActiveMode('moving');
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -697,7 +782,15 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                   onToggleCheckboxField(el.fieldKey, cur);
                 }
               }}
-              className={`absolute group ${
+              className={`absolute group touch-none ${
+                el.locked
+                  ? ''
+                  : isEditingThisText
+                    ? 'cursor-text'
+                    : activeTool === 'eyedropper' || activeTool === 'cutout'
+                      ? ''
+                      : 'cursor-move'
+              } ${
                 isSelected
                   ? 'ring-2 ring-blue-600'
                   : 'hover:ring-1 hover:ring-blue-400/70'
@@ -801,12 +894,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                 if (el.fieldType === 'checkbox') {
                   return (
                     <div
-                      onClick={(e) => {
-                        if (activeTool === 'select') {
-                          e.stopPropagation();
-                          onToggleCheckboxField(el.fieldKey, currentVal);
-                        }
-                      }}
+                      title="Double-click to toggle checkbox; drag to move or resize"
                       className="w-full h-full flex items-center justify-center bg-blue-50/40 border border-dashed border-amber-500/80"
                     >
                       {isChecked && (
@@ -820,6 +908,11 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                   );
                 }
 
+                const paddingY = Math.max(
+                  0.5,
+                  Math.min(3, (el.height - el.fontSize * 0.9) / 2)
+                );
+
                 return (
                   <div
                     className={`w-full h-full overflow-hidden flex items-start ${
@@ -828,7 +921,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                         : 'bg-amber-50/55 border border-dashed border-amber-500/80'
                     }`}
                     style={{
-                      padding: `${3 * zoom}px ${4 * zoom}px`,
+                      padding: `${paddingY * zoom}px ${4 * zoom}px`,
                       fontFamily: getCssFontFamily(el.fontFamily),
                       fontSize: `${el.fontSize * zoom}px`,
                       fontWeight: el.bold ? 700 : 400,
@@ -847,38 +940,49 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                 );
               })()}
 
-              {/* Lock badge when selected & locked */}
-              {isSelected && el.locked && (
-                <div className="absolute -top-5 right-0 bg-amber-600 text-white text-[10px] font-medium px-1.5 py-0.5 rounded flex items-center gap-1">
-                  <Lock className="w-2.5 h-2.5" />
-                  <span>Locked</span>
-                </div>
-              )}
-
-              {/* Live size tag when selected */}
-              {isSelected && !isEditingThisText && (
-                <>
-                  {renderResizeHandles(el)}
-                  <div className="absolute -bottom-6 right-0 bg-slate-900 text-white text-[10px] font-mono-tabular px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap">
-                    {formatPt(el.width)}×{formatPt(el.height)} pt
-                  </div>
-                </>
-              )}
             </div>
           );
         })}
 
-        {/* Drag-to-Create Preview Box */}
-        {interaction.mode === 'creating' && (
+        {/* Top-Level Selection Overlay (always above all layers so handles are never occluded) */}
+        {selectedElement && selectedElement.visible && (
           <div
             style={{
-              left: Math.min(interaction.startX, interaction.curX) * zoom,
-              top: Math.min(interaction.startY, interaction.curY) * zoom,
-              width: Math.abs(interaction.curX - interaction.startX) * zoom,
-              height: Math.abs(interaction.curY - interaction.startY) * zoom,
+              left: selectedElement.x * zoom,
+              top: selectedElement.y * zoom,
+              width: selectedElement.width * zoom,
+              height: selectedElement.height * zoom,
+              zIndex: 42,
+            }}
+            className="absolute pointer-events-none ring-2 ring-blue-600"
+          >
+            {selectedElement.locked ? (
+              <div className="absolute -top-5 right-0 bg-amber-600 text-white text-[10px] font-medium px-1.5 py-0.5 rounded flex items-center gap-1">
+                <Lock className="w-2.5 h-2.5" />
+                <span>Locked</span>
+              </div>
+            ) : (
+              <>
+                {renderResizeHandles(selectedElement)}
+                <div className="absolute -bottom-6 right-0 bg-slate-900 text-white text-[10px] font-mono-tabular px-1.5 py-0.5 rounded pointer-events-none whitespace-nowrap">
+                  {formatPt(selectedElement.width)}×{formatPt(selectedElement.height)} pt
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Drag-to-Create Preview Box */}
+        {creatingBox && (
+          <div
+            style={{
+              left: Math.min(creatingBox.startX, creatingBox.curX) * zoom,
+              top: Math.min(creatingBox.startY, creatingBox.curY) * zoom,
+              width: Math.abs(creatingBox.curX - creatingBox.startX) * zoom,
+              height: Math.abs(creatingBox.curY - creatingBox.startY) * zoom,
             }}
             className={`absolute border-2 border-dashed pointer-events-none z-50 ${
-              interaction.tool === 'cutout'
+              creatingBox.tool === 'cutout'
                 ? 'border-blue-600 bg-blue-500/15'
                 : 'border-blue-600 bg-blue-500/10'
             }`}
@@ -902,7 +1006,7 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
               const pt = getPointerPt(e.clientX, e.clientY);
               const newId = onCutAndMoveMarquee();
               if (newId) {
-                setInteraction({
+                interactionRef.current = {
                   mode: 'moving',
                   id: newId,
                   startPointerX: pt.x,
@@ -912,7 +1016,8 @@ export const PdfCanvasWorkspace: React.FC<PdfCanvasWorkspaceProps> = ({
                   origW: marqueeRect.width,
                   origH: marqueeRect.height,
                   moved: false,
-                });
+                };
+                setActiveMode('moving');
               }
             }}
             className="absolute border-2 border-dashed border-blue-600 bg-blue-500/10 cursor-grab active:cursor-grabbing"
